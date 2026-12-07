@@ -338,17 +338,18 @@ export class HostWorker {
   }
 
   private handOffToHda(id: number, path: string, code: number, output: string): void {
+    const uri: string = docsUriForPath(path);
     const want: Want = {
       bundleName: HDA_BUNDLE,
       abilityName: HDA_INSTALLER,
       action: "ohos.want.action.viewData",
-      uri: fileUri.getUriFromPath(path),
+      uri,
       type: "openharmony.hap",
     };
     this.context
       .startAbility(want)
       .then(() => {
-        console.info("harbor: handed the package to HDAssistant to sign");
+        console.info(`harbor: handed the package to HDAssistant to sign (${uri})`);
         this.finish(id, 1, "hda");
       })
       .catch((error: Error) => {
@@ -431,7 +432,7 @@ export class HostWorker {
     }
     const want: Want = {
       action: "ohos.want.action.viewData",
-      uri: fileUri.getUriFromPath(target),
+      uri: docsUriForPath(target),
       type: "general.directory",
     };
     this.context
@@ -476,11 +477,23 @@ export class HostWorker {
     const output: string = newline < 0 ? "" : text.substring(newline + 1);
     const code: number = Number.parseInt(head.replace("done:", ""), 10);
     const exit: number = Number.isNaN(code) ? -1 : code;
-    console.info(`harbor: bm ${run.action} exited ${exit}: ${output.substring(0, Math.min(160, output.length)).replace(/\n/g, "|")}`);
-    if (run.action === 1 && run.fallbackToHda && exit !== 0) {
-      this.handOffToHda(run.rustId, run.argument, exit, output);
+    const lower: string = output.toLowerCase();
+    // HarmonyOS's `/system/bin/bm` returns process exit code 0 even on errors such as
+    // `error: failed to execute your command.`, so verify its text output as well.
+    const succeeded: boolean =
+      exit === 0 &&
+      !lower.includes("error:") &&
+      (run.action === 1
+        ? lower.includes("install bundle successfully")
+        : run.action === 2
+          ? lower.includes("uninstall bundle successfully")
+          : true);
+    const effectiveExit: number = succeeded ? 0 : (exit === 0 ? 1 : exit);
+    console.info(`harbor: bm ${run.action} exited ${exit} (effective=${effectiveExit}): ${output.substring(0, Math.min(160, output.length)).replace(/\n/g, "|")}`);
+    if (run.action === 1 && run.fallbackToHda && effectiveExit !== 0) {
+      this.handOffToHda(run.rustId, run.argument, effectiveExit, output);
     } else {
-      this.finish(run.rustId, 1, `bm\t${exit}\t${output}`);
+      this.finish(run.rustId, 1, `bm\t${effectiveExit}\t${output}`);
     }
     const next: BmRun | undefined = this.bmQueue.shift();
     if (next !== undefined) {
@@ -543,6 +556,13 @@ export class HostWorker {
   private finish(id: number, status: number, text: string): void {
     this.native.hostResult(id, status, text);
   }
+}
+
+function docsUriForPath(path: string): string {
+  if (path.startsWith("/storage/")) {
+    return `file://docs${path}`;
+  }
+  return fileUri.getUriFromPath(path);
 }
 
 function errorMessage(error: Object): string {
