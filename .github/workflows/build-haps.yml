@@ -132,7 +132,7 @@ jobs:
       - name: Set up HarmonyOS Command Line Tools
         uses: ErBWs/setup-ohos@v2
         with:
-          version: "6.1.1.280"
+          version: "26.0.0.821"
           cache: true
 
       - name: Prepare patched OHOS crates and i18n
