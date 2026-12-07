@@ -157,7 +157,7 @@ struct HarmonyHost;
 
 impl Host for HarmonyHost {
     fn title_bar(&self) -> TitleBar {
-        TitleBar::Native
+        TitleBar::Custom
     }
 }
 
@@ -173,6 +173,22 @@ impl eframe::App for CraftLauncherApp {
 
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
         self.launcher.ui(ui, &mut self.host);
+
+        // Cover Craft Launcher's in-canvas Windows caption buttons (`138 x 48` pt top-right) so
+        // HarmonyOS's native min/max/close buttons sit cleanly over the unified header fill.
+        let ctx = ui.ctx();
+        let screen = ctx.input(|i| i.content_rect());
+        let fill = shell_host::sample_title_bar_fill(ctx, ui.layer_id())
+            .unwrap_or_else(|| ui.style().visuals.panel_fill);
+        let cover = eframe::egui::Rect::from_min_max(
+            eframe::egui::pos2(screen.right() - 138.0, screen.top()),
+            eframe::egui::pos2(screen.right(), screen.top() + 48.0),
+        );
+        ctx.layer_painter(eframe::egui::LayerId::new(
+            eframe::egui::Order::Middle,
+            ui.id().with("ohos_launcher_caption_cover"),
+        ))
+        .rect_filled(cover, 0.0, fill);
     }
 }
 

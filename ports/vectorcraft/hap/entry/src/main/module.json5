@@ -32,6 +32,16 @@
           {
             "actions": ["ohos.want.action.viewData"],
             "uris": [{ "scheme": "harbor-craft", "host": "apps" }]
+          },
+          {
+            "actions": ["ohos.want.action.viewData"],
+            "uris": [
+              { "scheme": "file", "type": "image/svg+xml", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "com.adobe.illustrator.ai-image", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "com.adobe.encapsulated-postscript", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "com.adobe.pdf", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "general.image", "linkFeature": "FileOpen" }
+            ]
           }
         ],
         "metadata": [

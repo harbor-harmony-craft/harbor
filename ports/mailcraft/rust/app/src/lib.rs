@@ -214,6 +214,7 @@ struct DialogBridge {
     docs_root: PathBuf,
     pending_open: Option<Sender<Option<Vec<String>>>>,
     pending_save: Option<(Sender<Option<Vec<String>>>, Option<String>)>,
+    unsolicited_opens: Vec<String>,
     mirrors: HashMap<PathBuf, MirrorEntry>,
     next_ephemeral: u32,
 }
@@ -224,6 +225,7 @@ impl DialogBridge {
             docs_root,
             pending_open: None,
             pending_save: None,
+            unsolicited_opens: Vec::new(),
             mirrors: HashMap::new(),
             next_ephemeral: 100_000,
         }
@@ -341,6 +343,8 @@ impl DialogBridge {
                 } else {
                     let _ = tx.send(None);
                 }
+            } else if !paths.is_empty() {
+                self.unsolicited_opens.extend(paths);
             }
             ctx.request_repaint();
         }
@@ -889,9 +893,14 @@ impl eframe::App for MailCraftHostApp {
 
 impl host::HostApp for MailCraftHostApp {
     fn host_tick(&mut self, ctx: &egui::Context, state: &host::HostState) {
+        let mut opened_external: Vec<String> = Vec::new();
         if let Ok(mut dialogs) = self.dialogs.lock() {
             dialogs.poll(ctx);
             dialogs.flush_modified_mirrors();
+            opened_external.extend(dialogs.unsolicited_opens.drain(..));
+        }
+        for path in opened_external {
+            self.app.open_path(&path);
         }
         if state.language != self.language {
             self.language = state.language.clone();

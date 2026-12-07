@@ -5,7 +5,8 @@ import { ShellAbility } from "../shell/ShellHost";
 export default class CraftLauncherAbility extends ShellAbility {
   public moduleName: string = "craft_launcher_ohos";
   protected pageRoute: string = "pages/CraftLauncher";
-  protected frameless: boolean = false;
+  protected frameless: boolean = true;
+  protected baseTitleBarPt: number = 48;
 
   protected getNative(): ESObject {
     return native as ESObject;

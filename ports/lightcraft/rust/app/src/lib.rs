@@ -10,6 +10,7 @@ use openharmony_ability_derive::ability;
 
 struct LightCraftHost {
     app: LightcraftApp,
+    docs_root: std::path::PathBuf,
     ohos_font_injected: bool,
 }
 
@@ -55,6 +56,7 @@ impl eframe::App for LightCraftHost {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        host::feed_dropped_files(raw, &self.docs_root);
         self.app.drain_ui_completions(ctx);
         self.app.raw_input_hook(ctx, raw);
     }
@@ -67,7 +69,9 @@ impl eframe::App for LightCraftHost {
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
     lightcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
-    let _pref_dir = host::app_data_dir(&ability);
+    let docs_root = host::app_data_dir(&ability)
+        .map(|d| d.join("opened"))
+        .unwrap_or_else(|| std::env::temp_dir().join("lightcraft-ohos-opened"));
     lightcraft_engine::gpu::set_enabled(false);
     if let Some(tag) = host::system_language_tag()
         && let Some(locale) = lightcraft_ui_egui::i18n::locale_from_tags(&[tag])
@@ -76,7 +80,7 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
         lightcraft_ui_egui::i18n::set_language(locale);
     }
 
-    let result = host::run("LightCraft", ability, |cc| {
+    let result = host::run("LightCraft", ability, move |cc| {
         let services = Services {
             write: Some(Box::new(|p: &str, bytes: &[u8]| {
                 host::write_path(Path::new(p), bytes).map_err(|e| e.to_string())
@@ -110,6 +114,7 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
 
         Box::new(LightCraftHost {
             app,
+            docs_root,
             ohos_font_injected: false,
         })
     });

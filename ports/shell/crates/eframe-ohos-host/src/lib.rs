@@ -936,6 +936,55 @@ pub fn inbox() -> &'static std::sync::Arc<Mutex<Vec<(String, Vec<u8>)>>> {
     INBOX.get_or_init(|| std::sync::Arc::new(Mutex::new(Vec::new())))
 }
 
+#[derive(Debug)]
+struct HostDroppedFile(std::path::PathBuf);
+
+impl eframe::egui::DroppedFile for HostDroppedFile {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+/// Stages delivered bytes under `docs_root/<handle>/<safe_name>` as an `egui::DroppedFileHandle`.
+pub fn stage_dropped_file(
+    docs_root: &std::path::Path,
+    handle: u32,
+    name: &str,
+    bytes: &[u8],
+) -> Option<eframe::egui::DroppedFileHandle> {
+    let path = doc_store::stage_file_bytes(docs_root, handle, name, bytes).ok()?;
+    Some(std::sync::Arc::new(HostDroppedFile(path)))
+}
+
+/// Drains pending `take_open_deliveries()` file opens into `raw_input.dropped_files`.
+pub fn feed_dropped_files(
+    raw_input: &mut eframe::egui::RawInput,
+    docs_root: &std::path::Path,
+) {
+    let deliveries = take_open_deliveries();
+    if deliveries.is_empty() {
+        return;
+    }
+    for delivery in deliveries {
+        if let OpenDelivery::File {
+            handle,
+            name,
+            bytes,
+        } = delivery
+            && let Some(handle) = stage_dropped_file(docs_root, handle, &name, &bytes)
+        {
+            raw_input.dropped_files.push(handle);
+        }
+    }
+    if let Ok(mut q) = inbox().lock() {
+        q.clear();
+    }
+}
+
 /// Applies winit window operations through the ArkTS bridge (`window.Window` / `@kit.InputKit`).
 fn on_window_command(command: WindowCommand) {
     match command {

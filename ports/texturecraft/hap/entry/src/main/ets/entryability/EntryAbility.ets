@@ -5,9 +5,9 @@ import { ShellAbility } from "../shell/ShellHost";
 export default class TextureCraftAbility extends ShellAbility {
   public moduleName: string = "texturecraft_ohos";
   protected pageRoute: string = "pages/TextureCraft";
-  protected frameless: boolean = false;
+  protected frameless: boolean = true;
   protected baseUiScale: number = 1.25;
-  protected baseTitleBarPt: number = 40;
+  protected baseTitleBarPt: number = 32;
 
   protected getNative(): ESObject {
     return native as ESObject;

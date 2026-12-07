@@ -14,6 +14,7 @@ struct DesignCraftHost {
     app: DesignApp,
     inbox: Arc<Mutex<Vec<ImportedFile>>>,
     pending_opens: Arc<Mutex<VecDeque<ImportRequest>>>,
+    docs_root: std::path::PathBuf,
     ohos_font_injected: bool,
 }
 
@@ -91,6 +92,9 @@ impl eframe::App for DesignCraftHost {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.pending_opens.lock().is_ok_and(|q| q.is_empty()) {
+            host::feed_dropped_files(raw, &self.docs_root);
+        }
         self.app.raw_input_hook(ctx, raw);
     }
 
@@ -117,6 +121,10 @@ impl eframe::App for DesignCraftHost {
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
     designcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     let pref_dir = host::app_data_dir(&ability);
+    let docs_root = pref_dir
+        .as_ref()
+        .map(|d| d.join("opened"))
+        .unwrap_or_else(|| std::env::temp_dir().join("designcraft-ohos-opened"));
     let result = host::run("DesignCraft", ability, move |cc| {
         let mut session = Session::new();
         if let Some(dir) = &pref_dir {
@@ -166,6 +174,7 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
             app,
             inbox,
             pending_opens,
+            docs_root,
             ohos_font_injected: false,
         })
     });

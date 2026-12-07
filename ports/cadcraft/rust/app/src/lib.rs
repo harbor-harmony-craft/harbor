@@ -37,6 +37,7 @@ fn install_io() {
 
 struct CadCraftHost {
     cad: CadApp,
+    docs_root: std::path::PathBuf,
     ohos_font_injected: bool,
 }
 
@@ -76,6 +77,7 @@ impl host::HostApp for CadCraftHost {
 
 impl eframe::App for CadCraftHost {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        host::feed_dropped_files(raw, &self.docs_root);
         self.cad.raw_input_hook(ctx, raw);
         self.cad.before_input(ctx);
     }
@@ -88,6 +90,20 @@ impl eframe::App for CadCraftHost {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         cadcraft_ui_egui::framework::before_ui(ui.ctx(), &*frame);
         self.cad.guarded_ui(ui);
+
+        let ctx = ui.ctx();
+        let screen = ctx.input(|i| i.content_rect());
+        let fill = host::sample_title_bar_fill(ctx, ui.layer_id())
+            .unwrap_or_else(|| ui.style().visuals.panel_fill);
+        let cover = egui::Rect::from_min_max(
+            egui::pos2(screen.right() - 132.0, screen.top()),
+            egui::pos2(screen.right(), screen.top() + 38.0),
+        );
+        ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Middle,
+            ui.scope_id().with("ohos_cadcraft_caption_cover"),
+        ))
+        .rect_filled(cover, 0.0, fill);
     }
 
     fn on_exit(&mut self) {
@@ -103,7 +119,8 @@ impl eframe::App for CadCraftHost {
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
     cadcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
-    if let Some(dir) = host::app_data_dir(&ability) {
+    let data_dir = host::app_data_dir(&ability);
+    if let Some(dir) = &data_dir {
         #[cfg(unix)]
         {
             let fonts_link = dir.join(".fonts");
@@ -115,11 +132,15 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
             }
         }
     }
+    let docs_root = data_dir
+        .map(|d| d.join("opened"))
+        .unwrap_or_else(|| std::env::temp_dir().join("cadcraft-ohos-opened"));
     install_io();
 
-    let result = host::run("CADCraft", ability, |cc| {
+    let result = host::run("CADCraft", ability, move |cc| {
         cadcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
         let mut cad = CadApp::new(Session::empty(), Services::default());
+        cad.integrated_titlebar = true;
         cad.system_languages = std::env::var("LANG")
             .ok()
             .filter(|v| !v.is_empty())
@@ -130,6 +151,7 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
         }
         Box::new(CadCraftHost {
             cad,
+            docs_root,
             ohos_font_injected: false,
         })
     });

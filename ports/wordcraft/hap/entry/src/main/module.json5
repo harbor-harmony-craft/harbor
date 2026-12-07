@@ -32,6 +32,19 @@
           {
             "actions": ["ohos.want.action.viewData"],
             "uris": [{ "scheme": "harbor-craft", "host": "apps" }]
+          },
+          {
+            "actions": ["ohos.want.action.viewData"],
+            "uris": [
+              { "scheme": "file", "utd": "org.openxmlformats.wordprocessingml.document", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "org.openxmlformats.wordprocessingml.template", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "com.microsoft.word.doc", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "org.oasis.opendocument.text", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "general.rich-text", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "general.markdown", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "general.html", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "general.plain-text", "linkFeature": "FileOpen" }
+            ]
           }
         ],
         "metadata": [

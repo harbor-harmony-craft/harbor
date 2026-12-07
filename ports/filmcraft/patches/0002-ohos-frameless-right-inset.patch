@@ -1,0 +1,13 @@
+diff --git a/crates/ui-egui/src/header.rs b/crates/ui-egui/src/header.rs
+index f9d732f5..b158b0b9 100644
+--- a/crates/ui-egui/src/header.rs
++++ b/crates/ui-egui/src/header.rs
+@@ -74,7 +74,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+     // Document title, centred
+     let title = if app.session.is_dirty() { tlf!("{name} - Edited", name = app.session.project.name) } else { app.session.project.name.clone() };
+     // Right cluster: icons at ~38 pt pitch, then workspace name in caps.
+-    let mut rx = rect.max.x - 14.0;
++    let mut rx = rect.max.x - if cfg!(target_env = "ohos") { 140.0 } else { 14.0 };
+     let mut btn = |ui: &mut egui::Ui, icon: Icon, id: &str, tip: &str, app: &mut FilmcraftApp| -> egui::Response {
+         let r = Rect::from_center_size(pos2(rx - 14.0, rect.center().y), vec2(28.0, 28.0));
+         rx -= 38.0;

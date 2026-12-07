@@ -1,6 +1,17 @@
 name: Build HarmonyOS HAPs
 
 on:
+  workflow_call:
+    inputs:
+      apps:
+        description: "Comma-separated port ids (e.g. craft-launcher,gridcraft) or all"
+        required: true
+        type: string
+      update_submodules:
+        description: "Pull latest upstream submodule commits for the selected apps before building"
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       apps:
@@ -55,7 +66,7 @@ jobs:
           raw_apps = os.environ.get("INPUT_APPS", "").strip()
 
           selected = []
-          if event == "workflow_dispatch":
+          if event in ("workflow_dispatch", "workflow_call"):
               if raw_apps in ("", "all"):
                   selected = all_apps
               else:

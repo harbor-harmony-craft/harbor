@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "io.github.zidan44.mailcraft",
     "vendor": "harbor",
-    "versionCode": 1000000,
-    "versionName": "0.45.0",
+    "versionCode": 1000001,
+    "versionName": "0.16.0",
     "icon": "$media:app_icon",
     "label": "$string:app_name",
     "configuration": "$profile:configuration"

@@ -44,10 +44,19 @@
           {
             "actions": ["ohos.want.action.viewData"],
             "uris": [{ "scheme": "harbor-craft", "host": "apps" }]
+          },
+          {
+            "actions": ["ohos.want.action.viewData"],
+            "uris": [
+              { "scheme": "file", "utd": "general.message", "linkFeature": "FileOpen" },
+              { "scheme": "file", "type": "message/rfc822", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "general.ics", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "general.vcard", "linkFeature": "FileOpen" }
+            ]
           }
         ],
         "metadata": [
-          { "name": "harbor.version", "value": "0.45.0" }
+          { "name": "harbor.version", "value": "0.16.0" }
         ]
       }
     ]

@@ -8,6 +8,7 @@ use openharmony_ability_derive::ability;
 
 struct MaterialCraftHost {
     app: MaterialCraftApp,
+    docs_root: std::path::PathBuf,
     ohos_font_injected: bool,
 }
 
@@ -55,6 +56,7 @@ impl eframe::App for MaterialCraftHost {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        host::feed_dropped_files(raw, &self.docs_root);
         self.app.raw_input_hook(ctx, raw);
     }
 
@@ -88,8 +90,12 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
         }
     }
     let settings = data_dir
+        .as_ref()
         .map(|dir| Location::Dir(dir.join("settings")))
         .unwrap_or(Location::Memory);
+    let docs_root = data_dir
+        .map(|dir| dir.join("opened"))
+        .unwrap_or_else(|| std::env::temp_dir().join("materialcraft-ohos-opened"));
 
     let result = host::run("MaterialCraft", ability, move |cc| {
         let session = materialcraft_engine::new_session();
@@ -101,6 +107,7 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
         let app = MaterialCraftApp::new(cc, session, start);
         Box::new(MaterialCraftHost {
             app,
+            docs_root,
             ohos_font_injected: false,
         })
     });

@@ -1,0 +1,168 @@
+name: Sync Upstream Submodules
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "Comma-separated port ids (e.g. anicraft,gridcraft) or all"
+        required: false
+        default: "all"
+        type: string
+      dry_run:
+        description: "Check for upstream updates and patch compatibility without committing or building"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: harbor-sync-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      updated_apps: ${{ steps.sync.outputs.updated_apps }}
+      has_updates: ${{ steps.sync.outputs.has_updates }}
+    steps:
+      - name: Checkout Harbor repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check upstream submodules, verify patches, sync versions, and push
+        id: sync
+        env:
+          INPUT_APPS: ${{ inputs.apps }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          python3 - <<'PY' > /tmp/sync_plan.txt
+          import os, pathlib
+
+          ports_dir = pathlib.Path("ports")
+          all_apps = sorted(
+              p.name for p in ports_dir.iterdir()
+              if p.is_dir() and (p / "hap" / "AppScope" / "app.json5").is_file()
+          )
+          raw = os.environ.get("INPUT_APPS", "").strip()
+          if raw in ("", "all"):
+              selected = all_apps
+          else:
+              selected = [x.strip() for x in raw.split(",") if x.strip()]
+              unknown = [x for x in selected if x not in all_apps]
+              if unknown:
+                  raise SystemExit(f"Unknown app id(s): {unknown}. Valid: {all_apps}")
+          for app in selected:
+              print(app)
+          PY
+
+          updated_list=()
+          conflicted_list=()
+          unchanged_count=0
+
+          while IFS= read -r app; do
+            [ -z "$app" ] && continue
+            sub="upstream/$app"
+            if [ ! -e "$sub" ]; then
+              continue
+            fi
+
+            git submodule update --init "$sub"
+            old_sha="$(git -C "$sub" rev-parse HEAD)"
+            if ! git submodule update --remote "$sub"; then
+              echo "::warning::Failed to fetch remote for $sub; keeping $old_sha"
+              git -C "$sub" checkout --quiet "$old_sha" || true
+              conflicted_list+=("$app (fetch failed)")
+              continue
+            fi
+            new_sha="$(git -C "$sub" rev-parse HEAD)"
+
+            if [ "$old_sha" = "$new_sha" ]; then
+              unchanged_count=$((unchanged_count + 1))
+              continue
+            fi
+
+            patch_ok=true
+            patch_dir="ports/$app/patches"
+            if [ -d "$patch_dir" ]; then
+              shopt -s nullglob
+              patches=("$patch_dir"/*.patch)
+              shopt -u nullglob
+              for patch_file in "${patches[@]}"; do
+                if ! git -C "$sub" apply "$PWD/$patch_file"; then
+                  echo "::warning::$app patch conflict on $patch_file against $new_sha; skipping update"
+                  patch_ok=false
+                  break
+                fi
+              done
+              git -C "$sub" checkout -- . || true
+              git -C "$sub" clean -fd || true
+            fi
+
+            if [ "$patch_ok" = "true" ]; then
+              updated_list+=("$app")
+            else
+              git -C "$sub" checkout --quiet "$old_sha"
+              conflicted_list+=("$app (patch conflict at ${new_sha:0:8})")
+            fi
+          done < /tmp/sync_plan.txt
+
+          updated_csv=""
+          if [ "${#updated_list[@]}" -gt 0 ]; then
+            updated_csv="$(IFS=,; echo "${updated_list[*]}")"
+          fi
+
+          {
+            echo "## Upstream Sync Summary"
+            echo ""
+            echo "- Unchanged submodules: **${unchanged_count}**"
+            if [ "${#updated_list[@]}" -gt 0 ]; then
+              echo "- Updated apps: \`${updated_csv}\`"
+            else
+              echo "- Updated apps: none"
+            fi
+            if [ "${#conflicted_list[@]}" -gt 0 ]; then
+              echo "- Skipped due to conflicts/errors:"
+              for c in "${conflicted_list[@]}"; do
+                echo "  - $c"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          has_updates="false"
+          if [ -n "$updated_csv" ] && [ "${DRY_RUN:-false}" != "true" ]; then
+            python3 ports/shell/scripts/sync-versions.py --apps "$updated_csv"
+            for app in "${updated_list[@]}"; do
+              git add "upstream/$app"
+              [ -f "ports/$app/hap/AppScope/app.json5" ] && git add "ports/$app/hap/AppScope/app.json5"
+              [ -f "ports/$app/hap/entry/src/main/module.json5" ] && git add "ports/$app/hap/entry/src/main/module.json5"
+            done
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: sync upstream updates ($updated_csv)"
+              git push origin HEAD:main
+              has_updates="true"
+            fi
+          fi
+
+          echo "updated_apps=$updated_csv" >> "$GITHUB_OUTPUT"
+          echo "has_updates=$has_updates" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.has_updates == 'true'
+    uses: ./.github/workflows/build-haps.yml
+    with:
+      apps: ${{ needs.sync.outputs.updated_apps }}
+      update_submodules: false
+    secrets: inherit

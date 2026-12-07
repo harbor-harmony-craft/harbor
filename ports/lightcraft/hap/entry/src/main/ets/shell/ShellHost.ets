@@ -83,6 +83,40 @@ export interface ShellBridgeOptions {
 
 /** Active `ShellAbility` instance in this process, so `ShellBridge` can trigger window restore. */
 let activeShellAbility: ShellAbility | null = null;
+let activeShellBridge: ShellBridge | null = null;
+const pendingOpenUris: string[] = [];
+
+function extractFileUrisFromWant(want: Want | undefined): string[] {
+  const result: string[] = [];
+  if (want === undefined || want === null) {
+    return result;
+  }
+  const addIfFileUri = (candidate: string | undefined): void => {
+    if (candidate === undefined || candidate.length === 0) {
+      return;
+    }
+    if (
+      (candidate.startsWith("file://") || candidate.startsWith("content://") || candidate.startsWith("/")) &&
+      !result.includes(candidate)
+    ) {
+      result.push(candidate);
+    }
+  };
+  addIfFileUri(want.uri);
+  const params = want.parameters;
+  if (params !== undefined) {
+    const streamVal: Object | undefined = params["ability.params.stream"];
+    if (Array.isArray(streamVal)) {
+      for (let i = 0; i < streamVal.length; i++) {
+        const item: Object = streamVal[i];
+        if (typeof item === "string") {
+          addIfFileUri(item as string);
+        }
+      }
+    }
+  }
+  return result;
+}
 
 /**
  * Reusable `UIAbility` base class for every Craft app running on `eframe-ohos-host`.
@@ -125,6 +159,7 @@ export abstract class ShellAbility extends RustAbility {
       console.warn(`${this.moduleName} cannot set trace path: ${String(error)}`);
     }
     this.reportConfiguration(this.context.config);
+    this.handleOpenWant(want);
     try {
       this.displayChangeListener = (_displayId: number) => {
         this.reportConfiguration(this.context.config);
@@ -316,8 +351,21 @@ export abstract class ShellAbility extends RustAbility {
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     super.onNewWant(want, launchParam);
     console.info(`${this.moduleName} onNewWant (pendingRestore=${this.pendingRestoreForPrompt})`);
+    this.handleOpenWant(want);
     if (this.pendingRestoreForPrompt) {
       void this.restoreMainWindowForPrompt("onNewWant");
+    }
+  }
+
+  private handleOpenWant(want: Want | undefined): void {
+    const uris = extractFileUrisFromWant(want);
+    for (let i = 0; i < uris.length; i++) {
+      const uri = uris[i];
+      if (activeShellBridge !== null) {
+        activeShellBridge.deliverFileUri(uri);
+      } else if (!pendingOpenUris.includes(uri)) {
+        pendingOpenUris.push(uri);
+      }
     }
   }
 
@@ -635,6 +683,7 @@ export class ShellBridge {
 
   public start(context: common.UIAbilityContext): void {
     this.hostContext = context;
+    activeShellBridge = this;
     AppStorage.setOrCreate("moduleName", this.moduleName);
     AppStorage.setOrCreate("loadMode", "async");
     AppStorage.setOrCreate("appClosing", false);
@@ -652,16 +701,49 @@ export class ShellBridge {
       console.error(`${this.moduleName} cannot register request handler: ${String(error)}`);
     }
     this.drainRequests();
+    while (pendingOpenUris.length > 0) {
+      const queuedUri = pendingOpenUris.shift();
+      if (queuedUri !== undefined) {
+        this.deliverFileUri(queuedUri);
+      }
+    }
     // Mount the native XComponent synchronously during aboutToAppear so ArkUI's first paint
     // already hosts the surface (no blank flash frame between splash and app content).
     this.hostSurface();
   }
 
   public stop(): void {
+    if (activeShellBridge === this) {
+      activeShellBridge = null;
+    }
     try {
       this.native.clearRequestHandler();
     } catch (_error) {
       // Shutting down.
+    }
+  }
+
+  /**
+   * Reads a HarmonyOS document URI or file path through `fileIo`, registers its handle for
+   * in-place save (`Ctrl+S`), and delivers it into Rust's `deliverFile` pipeline.
+   */
+  public deliverFileUri(uri: string): boolean {
+    try {
+      const file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+      try {
+        const size = fs.statSync(file.fd).size;
+        const buffer = new ArrayBuffer(size);
+        fs.readSync(file.fd, buffer);
+        const base64 = new util.Base64Helper().encodeToStringSync(new Uint8Array(buffer));
+        const name = this.decodeUriFileName(uri, "opened-file");
+        const handle = this.registerUri(uri);
+        return this.native.deliverFile(name, base64, handle);
+      } finally {
+        fs.closeSync(file);
+      }
+    } catch (error) {
+      console.warn(`${this.moduleName} cannot read file URI ${uri}: ${String(error)}`);
+      return false;
     }
   }
 
@@ -685,20 +767,8 @@ export class ShellBridge {
         if (uri === undefined || uri === null || uri.length === 0) {
           continue;
         }
-        try {
-          const file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-          const size = fs.statSync(file.fd).size;
-          const buffer = new ArrayBuffer(size);
-          fs.readSync(file.fd, buffer);
-          fs.closeSync(file);
-          const base64 = new util.Base64Helper().encodeToStringSync(new Uint8Array(buffer));
-          const name = this.decodeUriFileName(uri, "dropped-file");
-          const handle = this.registerUri(uri);
-          if (this.native.deliverFile(name, base64, handle)) {
-            delivered += 1;
-          }
-        } catch (error) {
-          console.warn(`${this.moduleName} cannot read dropped file ${uri}: ${String(error)}`);
+        if (this.deliverFileUri(uri)) {
+          delivered += 1;
         }
       }
       if (delivered > 0) {

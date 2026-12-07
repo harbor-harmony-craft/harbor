@@ -5,7 +5,7 @@ import { ShellAbility } from "../shell/ShellHost";
 export default class FilmCraftAbility extends ShellAbility {
   public moduleName: string = "filmcraft_ohos";
   protected pageRoute: string = "pages/FilmCraft";
-  protected frameless: boolean = false;
+  protected frameless: boolean = true;
   protected baseUiScale: number = 1.0;
   protected baseTitleBarPt: number = 38;
 

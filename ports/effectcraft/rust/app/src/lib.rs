@@ -8,6 +8,7 @@ use openharmony_ability_derive::ability;
 
 struct EffectCraftHost {
     app: EffectcraftApp,
+    docs_root: std::path::PathBuf,
     ohos_font_injected: bool,
 }
 
@@ -53,6 +54,7 @@ impl eframe::App for EffectCraftHost {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        host::feed_dropped_files(raw, &self.docs_root);
         self.app.raw_input_hook(ctx, raw);
     }
 
@@ -68,8 +70,10 @@ impl eframe::App for EffectCraftHost {
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
     effectcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
-    let _pref_dir = host::app_data_dir(&ability);
-    let result = host::run("EffectCraft", ability, |cc| {
+    let docs_root = host::app_data_dir(&ability)
+        .map(|d| d.join("opened"))
+        .unwrap_or_else(|| std::env::temp_dir().join("effectcraft-ohos-opened"));
+    let result = host::run("EffectCraft", ability, move |cc| {
         effectcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
 
         let session = Session::default();
@@ -88,6 +92,7 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
 
         Box::new(EffectCraftHost {
             app,
+            docs_root,
             ohos_font_injected: false,
         })
     });

@@ -83,6 +83,45 @@ impl DocCache {
     }
 }
 
+static EPHEMERAL_DROP_SLOT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(100_000);
+
+/// Stages incoming bytes under `<docs_root>/<slot>/<safe_name>` so external "Open with..." /
+/// drag-and-drop deliveries become readable POSIX paths without traversal.
+pub fn stage_file_bytes(
+    docs_root: &std::path::Path,
+    handle: u32,
+    name: &str,
+    bytes: &[u8],
+) -> std::io::Result<std::path::PathBuf> {
+    let slot = if handle > 0 {
+        handle
+    } else {
+        EPHEMERAL_DROP_SLOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    };
+    let dir = docs_root.join(slot.to_string());
+    std::fs::create_dir_all(&dir)?;
+    let raw = std::path::Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("opened-file");
+    let safe: String = raw
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | '\0' => '_',
+            other => other,
+        })
+        .collect();
+    let final_name = if safe.is_empty() || safe == "." || safe == ".." {
+        "opened-file".to_owned()
+    } else {
+        safe
+    };
+    let path = dir.join(final_name);
+    std::fs::write(&path, bytes)?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

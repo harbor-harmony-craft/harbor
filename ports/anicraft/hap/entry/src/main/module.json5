@@ -32,10 +32,19 @@
           {
             "actions": ["ohos.want.action.viewData"],
             "uris": [{ "scheme": "harbor-craft", "host": "apps" }]
+          },
+          {
+            "actions": ["ohos.want.action.viewData"],
+            "uris": [
+              { "scheme": "file", "utd": "com.adobe.flash", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "general.video", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "general.image", "linkFeature": "FileOpen" },
+              { "scheme": "file", "type": "image/svg+xml", "linkFeature": "FileOpen" }
+            ]
           }
         ],
         "metadata": [
-          { "name": "harbor.version", "value": "0.20.0" }
+          { "name": "harbor.version", "value": "0.3.0" }
         ]
       }
     ]

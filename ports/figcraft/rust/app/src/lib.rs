@@ -166,6 +166,7 @@ impl Services for OhosFigServices {
 struct FigCraftHost {
     app: FigApp,
     pending_open: Arc<Mutex<Option<Arc<Mutex<PendingOpen>>>>>,
+    docs_root: PathBuf,
     ohos_font_injected: bool,
 }
 
@@ -207,7 +208,10 @@ impl eframe::App for FigCraftHost {
         self.app.close_path(ctx);
     }
 
-    fn raw_input_hook(&mut self, ctx: &egui::Context, _raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.pending_open.lock().is_ok_and(|g| g.is_none()) {
+            host::feed_dropped_files(raw, &self.docs_root);
+        }
         self.app.before_input(ctx);
     }
 
@@ -237,10 +241,14 @@ impl eframe::App for FigCraftHost {
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
     figcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     let pref_dir = host::app_data_dir(&ability);
+    let docs_root = pref_dir
+        .as_ref()
+        .map(|d| d.join("opened"))
+        .unwrap_or_else(|| std::env::temp_dir().join("figcraft-ohos-opened"));
     let prefs_path = pref_dir.map(|d| d.join("prefs.json"));
     figcraft_ui_egui::i18n::set("system", host::system_language_tag().as_deref());
 
-    let result = host::run("FigCraft", ability, |cc| {
+    let result = host::run("FigCraft", ability, move |cc| {
         let ctx = cc.egui_ctx.clone();
         let bg_ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -264,6 +272,7 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
         Box::new(FigCraftHost {
             app: fig,
             pending_open,
+            docs_root,
             ohos_font_injected: false,
         })
     });

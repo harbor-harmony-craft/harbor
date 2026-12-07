@@ -5,7 +5,7 @@ import { ShellAbility } from "../shell/ShellHost";
 export default class LightCraftAbility extends ShellAbility {
   public moduleName: string = "lightcraft_ohos";
   protected pageRoute: string = "pages/LightCraft";
-  protected frameless: boolean = false;
+  protected frameless: boolean = true;
   protected baseUiScale: number = 1.25;
   protected baseTitleBarPt: number = 42;
 

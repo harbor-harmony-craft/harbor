@@ -2095,6 +2095,8 @@ dependencies = [
  "ohos-udmf-binding",
  "ohos-udmf-sys 0.0.3",
  "openharmony-ability",
+ "serde",
+ "serde_json",
  "winit",
 ]
 

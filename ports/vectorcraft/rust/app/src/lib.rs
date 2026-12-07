@@ -41,14 +41,27 @@ struct OhosFilesState {
     pending_picture: Option<PickId>,
     open_handles: HashMap<String, u32>,
     answers: HashMap<u64, Picked>,
+    docs_root: PathBuf,
+    unsolicited_drops: Vec<egui::DroppedFileHandle>,
 }
 
 impl OhosFiles {
-    fn new() -> Self {
+    fn new(docs_root: PathBuf) -> Self {
         Self {
             next_id: AtomicU64::new(1),
-            state: Mutex::new(OhosFilesState::default()),
+            state: Mutex::new(OhosFilesState {
+                docs_root,
+                ..OhosFilesState::default()
+            }),
         }
+    }
+
+    fn take_unsolicited_drops(&self) -> Vec<egui::DroppedFileHandle> {
+        self.state
+            .lock()
+            .ok()
+            .map(|mut st| std::mem::take(&mut st.unsolicited_drops))
+            .unwrap_or_default()
     }
 
     fn alloc(&self) -> PickId {
@@ -117,11 +130,13 @@ impl OhosFiles {
         let deliveries = host::take_open_deliveries();
         if !deliveries.is_empty() {
             let mut batch: Vec<(String, Vec<u8>)> = Vec::new();
-            let pending_id = self
+            let mut drops: Vec<egui::DroppedFileHandle> = Vec::new();
+            let (pending_id, docs_root) = self
                 .state
                 .lock()
                 .ok()
-                .and_then(|mut st| st.pending_open.take());
+                .map(|mut st| (st.pending_open.take(), st.docs_root.clone()))
+                .unwrap_or_default();
             let mut cancelled = false;
             for delivery in deliveries {
                 match delivery {
@@ -138,6 +153,10 @@ impl OhosFiles {
                         }
                         if pending_id.is_some() {
                             batch.push((name, bytes));
+                        } else if let Some(drop_handle) =
+                            host::stage_dropped_file(&docs_root, handle, &name, &bytes)
+                        {
+                            drops.push(drop_handle);
                         }
                     }
                 }
@@ -153,6 +172,11 @@ impl OhosFiles {
                 if let Ok(mut st) = self.state.lock() {
                     st.answers.insert(id.0, picked);
                 }
+                ctx.request_repaint();
+            } else if !drops.is_empty()
+                && let Ok(mut st) = self.state.lock()
+            {
+                st.unsolicited_drops.extend(drops);
                 ctx.request_repaint();
             }
         }
@@ -412,6 +436,7 @@ impl eframe::App for VectorCraftHost {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        raw.dropped_files.extend(self.files.take_unsolicited_drops());
         self.app.raw_input(ctx, raw);
         embed::before_input(ctx, |out| self.app.frame_input(out));
     }
@@ -425,13 +450,16 @@ impl eframe::App for VectorCraftHost {
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
     vectorcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
-    let _pref_dir = host::app_data_dir(&ability);
+    let pref_dir = host::app_data_dir(&ability);
+    let docs_root = pref_dir
+        .map(|d| d.join("opened"))
+        .unwrap_or_else(|| std::env::temp_dir().join("vectorcraft-ohos-opened"));
     if let Some(tag) = host::system_language_tag() {
         vectorcraft_ui_egui::i18n::set_system_locales(&[tag]);
     }
-    let result = host::run("VectorCraft", ability, |cc| {
+    let result = host::run("VectorCraft", ability, move |cc| {
         let ctx = cc.egui_ctx.clone();
-        let files = Arc::new(OhosFiles::new());
+        let files = Arc::new(OhosFiles::new(docs_root));
 
         let frame = Frame::Inset(MacInset {
             leading: 148.0,

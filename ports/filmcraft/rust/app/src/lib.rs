@@ -8,6 +8,7 @@ use openharmony_ability_derive::ability;
 
 struct FilmCraftHost {
     app: FilmcraftApp,
+    docs_root: std::path::PathBuf,
     ohos_font_injected: bool,
 }
 
@@ -51,6 +52,7 @@ impl eframe::App for FilmCraftHost {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        host::feed_dropped_files(raw, &self.docs_root);
         self.app.raw_input_hook(ctx, raw);
     }
 
@@ -66,7 +68,8 @@ impl eframe::App for FilmCraftHost {
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
     filmcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
-    if let Some(dir) = host::app_data_dir(&ability) {
+    let data_dir = host::app_data_dir(&ability);
+    if let Some(dir) = &data_dir {
         #[cfg(unix)]
         {
             let fonts_link = dir.join(".fonts");
@@ -78,7 +81,10 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
             }
         }
     }
-    let result = host::run("FilmCraft", ability, |cc| {
+    let docs_root = data_dir
+        .map(|d| d.join("opened"))
+        .unwrap_or_else(|| std::env::temp_dir().join("filmcraft-ohos-opened"));
+    let result = host::run("FilmCraft", ability, move |cc| {
         filmcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
         filmcraft_ui_egui::install_ime_reset_callbacks(&cc.egui_ctx);
 
@@ -109,6 +115,7 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
 
         Box::new(FilmCraftHost {
             app,
+            docs_root,
             ohos_font_injected: false,
         })
     });

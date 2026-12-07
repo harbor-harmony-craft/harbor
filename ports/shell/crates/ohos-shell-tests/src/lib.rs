@@ -506,4 +506,22 @@ mod tests {
         assert!(!d.after_redraw());
         assert_eq!(d.on_mouse(RIGHT, false), vec![(RIGHT, false)]);
     }
+
+    #[test]
+    fn stage_file_bytes_sanitizes_name_and_isolates_slots() {
+        let root = std::env::temp_dir().join(format!("ohos-shell-stage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p1 = doc_store::stage_file_bytes(&root, 7, "../../evil\\../demo.xlsx", b"abc")
+            .expect("stage handle");
+        assert!(p1.starts_with(root.join("7")));
+        assert_eq!(p1.file_name().and_then(|n| n.to_str()), Some("demo.xlsx"));
+        assert_eq!(std::fs::read(&p1).expect("read"), b"abc");
+
+        let p2 = doc_store::stage_file_bytes(&root, 0, "..", b"xyz").expect("stage ephemeral");
+        assert_eq!(p2.file_name().and_then(|n| n.to_str()), Some("opened-file"));
+        let p3 = doc_store::stage_file_bytes(&root, 0, "..", b"123").expect("stage ephemeral 2");
+        assert_ne!(p2, p3);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

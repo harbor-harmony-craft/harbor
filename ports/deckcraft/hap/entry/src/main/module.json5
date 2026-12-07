@@ -32,6 +32,16 @@
           {
             "actions": ["ohos.want.action.viewData"],
             "uris": [{ "scheme": "harbor-craft", "host": "apps" }]
+          },
+          {
+            "actions": ["ohos.want.action.viewData"],
+            "uris": [
+              { "scheme": "file", "utd": "org.openxmlformats.presentationml.presentation", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "org.openxmlformats.presentationml.template", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "org.openxmlformats.presentationml.slideshow", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "com.microsoft.powerpoint.ppt", "linkFeature": "FileOpen" },
+              { "scheme": "file", "utd": "org.oasis.opendocument.presentation", "linkFeature": "FileOpen" }
+            ]
           }
         ],
         "metadata": [

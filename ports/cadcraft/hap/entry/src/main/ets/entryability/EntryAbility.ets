@@ -5,9 +5,9 @@ import { ShellAbility } from "../shell/ShellHost";
 export default class CADCraftAbility extends ShellAbility {
   public moduleName: string = "cadcraft_ohos";
   protected pageRoute: string = "pages/CADCraft";
-  protected frameless: boolean = false;
+  protected frameless: boolean = true;
   protected baseUiScale: number = 1.25;
-  protected baseTitleBarPt: number = 40;
+  protected baseTitleBarPt: number = 38;
 
   protected getNative(): ESObject {
     return native as ESObject;
