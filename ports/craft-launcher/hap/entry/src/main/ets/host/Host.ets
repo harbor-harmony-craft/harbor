@@ -314,21 +314,15 @@ export class HostWorker {
       this.finish(id, 0, "the release names a file the launcher will not write");
       return;
     }
-    let root: string;
-    try {
-      root = Environment.getUserDownloadDir();
-    } catch (_error) {
-      this.finish(id, 0, "Craft Launcher needs permission to write to your Download folder");
-      return;
-    }
-    const dir: string = `${root}/harbor`;
+    const dir: string = `${this.context.cacheDir}/harbor`;
     ensureDir(dir);
     const destination: string = `${dir}/${name}`;
-    fs.copyFileSync(source, destination);
+    unlinkQuiet(destination);
     try {
-      fs.unlinkSync(source);
-    } catch (error) {
-      console.warn(`harbor: couldn't remove the cached download: ${errorMessage(error)}`);
+      fs.renameSync(source, destination);
+    } catch (_error) {
+      fs.copyFileSync(source, destination);
+      unlinkQuiet(source);
     }
     this.finish(id, 1, destination);
   }
@@ -342,13 +336,17 @@ export class HostWorker {
   }
 
   private async performSignedInstall(id: number, path: string, _bundle: string): Promise<void> {
-    let outcome: InstallAttemptOutcome = await this.signStageAndBmInstall(path, false);
-    if (outcome.effectiveExit !== 0 && outcome.usedCache && isSignatureError(outcome.output)) {
-      console.info(`harbor: cached profile rejected for ${outcome.bundleName}, renewing`);
-      this.signer.invalidateProfile(outcome.bundleName);
-      outcome = await this.signStageAndBmInstall(path, true);
+    try {
+      let outcome: InstallAttemptOutcome = await this.signStageAndBmInstall(path, false);
+      if (outcome.effectiveExit !== 0 && outcome.usedCache && isSignatureError(outcome.output)) {
+        console.info(`harbor: cached profile rejected for ${outcome.bundleName}, renewing`);
+        this.signer.invalidateProfile(outcome.bundleName);
+        outcome = await this.signStageAndBmInstall(path, true);
+      }
+      this.finish(id, 1, `bm\t${outcome.effectiveExit}\t${outcome.output}`);
+    } finally {
+      unlinkQuiet(path);
     }
-    this.finish(id, 1, `bm\t${outcome.effectiveExit}\t${outcome.output}`);
   }
 
   private async signStageAndBmInstall(
@@ -356,23 +354,8 @@ export class HostWorker {
     forceRenewProfile: boolean,
   ): Promise<InstallAttemptOutcome> {
     const res: SignedHapResult = await this.signer.prepareSignedHap(unsignedPath, forceRenewProfile);
-    let root: string;
     try {
-      root = Environment.getUserDownloadDir();
-    } catch (_error) {
-      unlinkQuiet(res.signedPath);
-      throw new Error("Craft Launcher needs permission to write to your Download folder");
-    }
-    const dir: string = `${root}/harbor`;
-    ensureDir(dir);
-    const stagedSigned: string = `${dir}/.harbor-signed-${Date.now()}-${res.bundleName}.hap`;
-    try {
-      fs.copyFileSync(res.signedPath, stagedSigned);
-    } finally {
-      unlinkQuiet(res.signedPath);
-    }
-    try {
-      const bmRes: BmOutcome = await this.runBmAsync(1, stagedSigned);
+      const bmRes: BmOutcome = await this.runBmAsync(1, res.signedPath);
       return {
         effectiveExit: bmRes.effectiveExit,
         output: bmRes.output,
@@ -380,7 +363,7 @@ export class HostWorker {
         usedCache: res.usedCache,
       };
     } finally {
-      unlinkQuiet(stagedSigned);
+      unlinkQuiet(res.signedPath);
     }
   }
 
@@ -549,6 +532,9 @@ export class HostWorker {
   // ---- helpers -------------------------------------------------------------------------
 
   private finish(id: number, status: number, text: string): void {
+    if (status === 0) {
+      console.warn(`harbor: request ${id} failed: ${text}`);
+    }
     this.native.hostResult(id, status, text);
   }
 }

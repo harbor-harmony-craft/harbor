@@ -1,7 +1,7 @@
 // Built-in Huawei Developer (AGC) OAuth login, debug certificate / Profile management,
 // and pure-Rust HAP v3 signing via NAPI (`harbor-sign`).
 
-import { common } from "@kit.AbilityKit";
+import { common, Want } from "@kit.AbilityKit";
 import { cryptoFramework } from "@kit.CryptoArchitectureKit";
 import { fileIo as fs } from "@kit.CoreFileKit";
 import { http } from "@kit.NetworkKit";
@@ -167,6 +167,7 @@ export class AgcSigner {
     if (!meta.ok || meta.bundleName.length === 0) {
       throw new Error(`无法解析安装包信息：${meta.error}`);
     }
+    console.info(`harbor: parsed HAP meta bundle=${meta.bundleName} acl=${meta.acl.length}`);
 
     let usedCache: boolean = false;
     let material: SigningMaterial | undefined = forceRenewProfile
@@ -177,14 +178,18 @@ export class AgcSigner {
       usedCache = true;
       console.info(`harbor: reusing cached signing material for ${meta.bundleName}`);
     } else {
+      console.info(`harbor: ensuring AGC session for ${meta.bundleName}`);
       const session: DevEcoSession = await this.ensureSession();
+      console.info(`harbor: ensuring signing material for ${meta.bundleName}`);
       material = await this.ensureMaterial(session, meta.bundleName, meta.acl);
     }
 
     const signedDir: string = `${this.context.cacheDir}/harbor`;
     ensureDir(signedDir);
     const signedPath: string = `${signedDir}/signed-${meta.bundleName}-${Date.now()}.hap`;
+    console.info(`harbor: signing HAP to ${signedPath}`);
     await this.runSignAsync(unsignedPath, signedPath, material);
+    console.info(`harbor: finished signing HAP for ${meta.bundleName}`);
     return {
       signedPath,
       bundleName: meta.bundleName,
@@ -259,10 +264,20 @@ export class AgcSigner {
       `${AUTH_BASE}/console/DevEcoIDE/apply?port=${port}&appid=${APP_ID}&code=${code}`;
     console.info(`harbor: opening Huawei developer login (${port})`);
     try {
-      await this.context.openLink(loginUrl);
-    } catch (err) {
-      this.native.oauthListenStop();
-      throw new Error(`无法打开浏览器进行华为账号登录：${errMessage(err)}`);
+      await this.context.openLink(loginUrl, { appLinkingOnly: false });
+    } catch (openLinkErr) {
+      console.warn(`harbor: openLink failed (${errMessage(openLinkErr)}), falling back to startAbility`);
+      try {
+        const want: Want = {
+          action: "ohos.want.action.viewData",
+          entities: ["entity.system.browsable"],
+          uri: loginUrl,
+        };
+        await this.context.startAbility(want);
+      } catch (abilityErr) {
+        this.native.oauthListenStop();
+        throw new Error(`无法打开浏览器进行华为账号登录：${errMessage(abilityErr)}`);
+      }
     }
 
     const tempToken: string = await new Promise<string>((resolve, reject) => {

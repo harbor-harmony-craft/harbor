@@ -747,6 +747,7 @@ impl HarmonyBackend {
             self.fail(app, "the launcher is too busy to install".into());
             return;
         }
+        self.emit(Event::Progress { app: app.to_string(), phase: JobPhase::Installing });
         job.step = Step::Install;
         self.jobs.insert(app.to_string(), job);
     }
