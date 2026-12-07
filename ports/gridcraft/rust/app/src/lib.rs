@@ -285,6 +285,7 @@ fn services(save_bridge: Arc<Mutex<DesktopSaveBridge>>) -> Services {
 #[ability]
 fn openharmony_app(app: openharmony_ability::OpenHarmonyApp) {
     ohos_hilog_binding::hilog_info!("GridCraft ability entry reached");
+    gridcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     // Start scanning /system/fonts immediately while the ArkUI surface and EGL context initialize,
     // so the catalog is ready during startup instead of triggering a late rebind flash.
     gridcraft_ui_egui::fonts::start_scan();

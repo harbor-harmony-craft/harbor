@@ -235,6 +235,7 @@ impl eframe::App for FigCraftHost {
 
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
+    figcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     let pref_dir = host::app_data_dir(&ability);
     let prefs_path = pref_dir.map(|d| d.join("prefs.json"));
     figcraft_ui_egui::i18n::set("system", host::system_language_tag().as_deref());

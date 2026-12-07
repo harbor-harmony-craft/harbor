@@ -10,8 +10,9 @@ import { bundleManager, common, Want } from "@kit.AbilityKit";
 import { BusinessError } from "@kit.BasicServicesKit";
 import { Environment, fileIo as fs, fileUri } from "@kit.CoreFileKit";
 import { http } from "@kit.NetworkKit";
+import { AgcSigner, SignedHapResult, SignerNative } from "./AgcSigner";
 
-export interface LauncherNative {
+export interface LauncherNative extends SignerNative {
   takeFetchRequest: () => string;
   screenshotResult: (id: number, data: Uint8Array) => void;
   screenshotFailed: (id: number) => void;
@@ -21,6 +22,11 @@ export interface LauncherNative {
   hostControl: (id: number) => number;
   bmStart: (action: number, argument: string) => number;
   bmPoll: () => string;
+}
+
+interface BmOutcome {
+  effectiveExit: number;
+  output: string;
 }
 
 /// One download the shell is running, so a cancel or pause can stop it in place.
@@ -37,28 +43,26 @@ interface RunningDownload {
 interface BmRun {
   action: number;
   argument: string;
-  rustId: number;
   started: boolean;
-  /// An install that may need HDAssistant when the package manager refuses the package.
-  fallbackToHda: boolean;
+  resolve: (outcome: BmOutcome) => void;
 }
 
 const USER_AGENT = "CraftLauncher-HarmonyOS/1.0";
-
-/// Bundle of HDAssistant, whose installer signs a HAP for this device and installs it.
-const HDA_BUNDLE = "com.hdassistant.app";
-const HDA_INSTALLER = "InstallerAbility";
+const CRAFT_APPS_URI = "harbor-craft://apps";
 
 export class HostWorker {
   private readonly context: common.UIAbilityContext;
   private readonly native: LauncherNative;
+  private readonly signer: AgcSigner;
   private readonly downloads: Map<number, RunningDownload> = new Map();
+  private readonly installedAbilities: Map<string, string> = new Map();
   private bm: BmRun | undefined = undefined;
   private readonly bmQueue: BmRun[] = [];
 
   constructor(context: common.UIAbilityContext, rawNative: ESObject) {
     this.context = context;
     this.native = rawNative as LauncherNative;
+    this.signer = new AgcSigner(context, this.native);
   }
 
   /// Runs whatever the Rust backend queued, a few requests per tick, and finishes a running
@@ -119,11 +123,8 @@ export class HostWorker {
           this.open(id, fields[2]);
           break;
         case "remember":
-          this.remember(fields[2], fields[3]);
-          this.finish(id, 1, "");
-          break;
         case "forget":
-          this.forget(fields[2]);
+          // Installed versions now come directly from bundleManager.getAbilityInfo().
           this.finish(id, 1, "");
           break;
         default:
@@ -333,67 +334,115 @@ export class HostWorker {
   }
 
   private install(id: number, path: string, bundle: string): void {
-    console.info(`harbor: installing ${bundle} through the package manager`);
-    this.startBm({ action: 1, argument: path, rustId: id, started: false, fallbackToHda: true });
+    console.info(`harbor: signing and installing ${bundle}`);
+    this.performSignedInstall(id, path, bundle).catch((error: Error) => {
+      console.warn(`harbor: install ${bundle} failed: ${error.message}`);
+      this.finish(id, 0, error.message);
+    });
   }
 
-  private handOffToHda(id: number, path: string, code: number, output: string): void {
-    const uri: string = docsUriForPath(path);
-    const want: Want = {
-      bundleName: HDA_BUNDLE,
-      abilityName: HDA_INSTALLER,
-      action: "ohos.want.action.viewData",
-      uri,
-      type: "openharmony.hap",
-    };
-    this.context
-      .startAbility(want)
-      .then(() => {
-        console.info(`harbor: handed the package to HDAssistant to sign (${uri})`);
-        this.finish(id, 1, "hda");
-      })
-      .catch((error: Error) => {
-        console.info(`harbor: HDAssistant is not available (${error.message})`);
-        this.finish(id, 1, `bm\t${code}\t${output}`);
-      });
+  private async performSignedInstall(id: number, path: string, _bundle: string): Promise<void> {
+    let outcome: InstallAttemptOutcome = await this.signStageAndBmInstall(path, false);
+    if (outcome.effectiveExit !== 0 && outcome.usedCache && isSignatureError(outcome.output)) {
+      console.info(`harbor: cached profile rejected for ${outcome.bundleName}, renewing`);
+      this.signer.invalidateProfile(outcome.bundleName);
+      outcome = await this.signStageAndBmInstall(path, true);
+    }
+    this.finish(id, 1, `bm\t${outcome.effectiveExit}\t${outcome.output}`);
+  }
+
+  private async signStageAndBmInstall(
+    unsignedPath: string,
+    forceRenewProfile: boolean,
+  ): Promise<InstallAttemptOutcome> {
+    const res: SignedHapResult = await this.signer.prepareSignedHap(unsignedPath, forceRenewProfile);
+    let root: string;
+    try {
+      root = Environment.getUserDownloadDir();
+    } catch (_error) {
+      unlinkQuiet(res.signedPath);
+      throw new Error("Craft Launcher needs permission to write to your Download folder");
+    }
+    const dir: string = `${root}/harbor`;
+    ensureDir(dir);
+    const stagedSigned: string = `${dir}/.harbor-signed-${Date.now()}-${res.bundleName}.hap`;
+    try {
+      fs.copyFileSync(res.signedPath, stagedSigned);
+    } finally {
+      unlinkQuiet(res.signedPath);
+    }
+    try {
+      const bmRes: BmOutcome = await this.runBmAsync(1, stagedSigned);
+      return {
+        effectiveExit: bmRes.effectiveExit,
+        output: bmRes.output,
+        bundleName: res.bundleName,
+        usedCache: res.usedCache,
+      };
+    } finally {
+      unlinkQuiet(stagedSigned);
+    }
   }
 
   private uninstall(id: number, bundle: string): void {
-    this.startBm({ action: 2, argument: bundle, rustId: id, started: false, fallbackToHda: false });
+    this.runBmAsync(2, bundle)
+      .then((res: BmOutcome) => this.finish(id, 1, `bm\t${res.effectiveExit}\t${res.output}`))
+      .catch((error: Error) => this.finish(id, 0, error.message));
   }
 
   private query(id: number, bundle: string): void {
-    const known: string = this.readLedger()[bundle] ?? "";
-    this.versionOf(bundle)
-      .then((version: string) => this.finish(id, 1, version.length > 0 ? version : known))
+    this.queryInstalledCraftApps()
+      .then((versions: Record<string, string>) => this.finish(id, 1, versions[bundle] ?? ""))
       .catch((error: Error) => {
-        console.info(`harbor: couldn't ask about ${bundle}: ${error.message}`);
-        this.finish(id, 1, known);
+        console.info(`harbor: couldn't query ${bundle}: ${error.message}`);
+        this.finish(id, 1, "");
       });
   }
 
   private installed(id: number, bundles: string[]): void {
-    const known: Record<string, string> = this.readLedger();
-    const found: Record<string, string> = {};
-    const asks: Promise<void>[] = [];
-    for (let i = 0; i < bundles.length; i++) {
-      const bundle: string = bundles[i];
-      if (known[bundle] !== undefined) {
-        found[bundle] = known[bundle];
-      }
-      asks.push(
-        this.versionOf(bundle)
-          .then((version: string) => {
-            if (version.length > 0) {
-              found[bundle] = version;
+    this.queryInstalledCraftApps()
+      .then((versions: Record<string, string>) => this.finishInstalled(id, bundles, versions))
+      .catch((error: Error) => {
+        console.info(`harbor: installed query failed: ${error.message}`);
+        this.finishInstalled(id, bundles, {});
+      });
+  }
+
+  private queryInstalledCraftApps(): Promise<Record<string, string>> {
+    const flags: number = bundleManager.AbilityFlag.GET_ABILITY_INFO_WITH_METADATA;
+    return bundleManager
+      .getAbilityInfo(CRAFT_APPS_URI, flags)
+      .then((abilities: bundleManager.AbilityInfo[]) => {
+        const versions: Record<string, string> = {};
+        for (let i = 0; i < abilities.length; i++) {
+          const item: bundleManager.AbilityInfo = abilities[i];
+          let ver: string = "";
+          if (item.metadata !== undefined) {
+            for (let j = 0; j < item.metadata.length; j++) {
+              if (item.metadata[j].name === "harbor.version") {
+                ver = item.metadata[j].value;
+                break;
+              }
             }
-          })
-          .catch(() => {}),
-      );
-    }
-    Promise.all(asks)
-      .then(() => this.finishInstalled(id, bundles, found))
-      .catch(() => this.finishInstalled(id, bundles, found));
+          }
+          if (item.bundleName.length > 0 && ver.length > 0) {
+            versions[item.bundleName] = ver;
+            if (item.name.length > 0) {
+              this.installedAbilities.set(item.bundleName, item.name);
+            }
+          }
+        }
+        return versions;
+      })
+      .catch((error: BusinessError): Record<string, string> => {
+        // 17700003 = no installed bundle declares the harbor-craft://apps skill yet.
+        const empty: Record<string, string> = {};
+        if (error.code === 17700003) {
+          return empty;
+        }
+        console.warn(`harbor: getAbilityInfo failed (${error.code}): ${error.message}`);
+        return empty;
+      });
   }
 
   private finishInstalled(id: number, bundles: string[], found: Record<string, string>): void {
@@ -408,12 +457,8 @@ export class HostWorker {
   }
 
   private launch(id: number, bundle: string): void {
-    let want: Want = { bundleName: bundle, action: "ohos.want.action.home", entities: ["entity.system.home"] };
-    try {
-      want = bundleManager.getLaunchWantForBundleSync(bundle);
-    } catch (_error) {
-      console.info(`harbor: no launch want for ${bundle}, trying its home action`);
-    }
+    const abilityName: string = this.installedAbilities.get(bundle) ?? "EntryAbility";
+    const want: Want = { bundleName: bundle, abilityName };
     this.context
       .startAbility(want)
       .then(() => this.finish(id, 1, ""))
@@ -443,13 +488,16 @@ export class HostWorker {
 
   // ---- package manager -----------------------------------------------------------------
 
-  private startBm(run: BmRun): void {
-    if (this.bm !== undefined) {
-      this.bmQueue.push(run);
-      return;
-    }
-    this.bm = run;
-    this.runBm();
+  private runBmAsync(action: number, argument: string): Promise<BmOutcome> {
+    return new Promise<BmOutcome>((resolve) => {
+      const run: BmRun = { action, argument, started: false, resolve };
+      if (this.bm !== undefined) {
+        this.bmQueue.push(run);
+        return;
+      }
+      this.bm = run;
+      this.runBm();
+    });
   }
 
   private runBm(): void {
@@ -490,11 +538,7 @@ export class HostWorker {
           : true);
     const effectiveExit: number = succeeded ? 0 : (exit === 0 ? 1 : exit);
     console.info(`harbor: bm ${run.action} exited ${exit} (effective=${effectiveExit}): ${output.substring(0, Math.min(160, output.length)).replace(/\n/g, "|")}`);
-    if (run.action === 1 && run.fallbackToHda && effectiveExit !== 0) {
-      this.handOffToHda(run.rustId, run.argument, effectiveExit, output);
-    } else {
-      this.finish(run.rustId, 1, `bm\t${effectiveExit}\t${output}`);
-    }
+    run.resolve({ effectiveExit, output });
     const next: BmRun | undefined = this.bmQueue.shift();
     if (next !== undefined) {
       this.bm = next;
@@ -504,58 +548,26 @@ export class HostWorker {
 
   // ---- helpers -------------------------------------------------------------------------
 
-  private readLedger(): Record<string, string> {
-    try {
-      const text: string = fs.readTextSync(`${this.context.filesDir}/installed.json`);
-      return JSON.parse(text) as Record<string, string>;
-    } catch (_error) {
-      return {};
-    }
-  }
-
-  private remember(bundle: string, version: string): void {
-    if (bundle.length === 0 || version.length === 0) {
-      return;
-    }
-    const ledger: Record<string, string> = this.readLedger();
-    ledger[bundle] = version;
-    this.writeLedger(ledger);
-  }
-
-  private forget(bundle: string): void {
-    const ledger: Record<string, string> = this.readLedger();
-    if (ledger[bundle] === undefined) {
-      return;
-    }
-    const kept: Record<string, string> = {};
-    const keys: string[] = Object.keys(ledger);
-    for (let i = 0; i < keys.length; i++) {
-      if (keys[i] !== bundle) {
-        kept[keys[i]] = ledger[keys[i]];
-      }
-    }
-    this.writeLedger(kept);
-  }
-
-  private writeLedger(ledger: Record<string, string>): void {
-    try {
-      const file = fs.openSync(`${this.context.filesDir}/installed.json`, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
-      fs.writeSync(file.fd, JSON.stringify(ledger));
-      fs.closeSync(file);
-    } catch (error) {
-      console.warn(`harbor: couldn't save the installed record: ${errorMessage(error)}`);
-    }
-  }
-
-  private versionOf(bundle: string): Promise<string> {
-    return bundleManager
-      .getBundleInfo(bundle, bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT)
-      .then((info: bundleManager.BundleInfo) => (info.versionName === undefined ? "" : info.versionName));
-  }
-
   private finish(id: number, status: number, text: string): void {
     this.native.hostResult(id, status, text);
   }
+}
+
+interface InstallAttemptOutcome {
+  effectiveExit: number;
+  output: string;
+  bundleName: string;
+  usedCache: boolean;
+}
+
+function isSignatureError(output: string): boolean {
+  return /签名|证书|[Pp]rofile|[Pp]rovision|[Ss]ignature|[Cc]ertificate|9568320|9568393|9568448/.test(output);
+}
+
+function unlinkQuiet(path: string): void {
+  try {
+    fs.unlinkSync(path);
+  } catch (_) {}
 }
 
 function docsUriForPath(path: string): string {

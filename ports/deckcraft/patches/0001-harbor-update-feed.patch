@@ -1,0 +1,65 @@
+diff --git a/crates/ui-egui/src/dialogs/updates_ui.rs b/crates/ui-egui/src/dialogs/updates_ui.rs
+index 06964134..e093fadb 100644
+--- a/crates/ui-egui/src/dialogs/updates_ui.rs
++++ b/crates/ui-egui/src/dialogs/updates_ui.rs
+@@ -28,7 +28,7 @@ pub(crate) struct Runtime {
+ impl Default for Runtime {
+     fn default() -> Self {
+         Self {
+-            updater: Updater::new(&crate::UPDATE_APP, VERSION),
++            updater: apply_harbor_source(Updater::new(&crate::UPDATE_APP, VERSION), VERSION),
+             enabled: false,
+             check_requested: false,
+             stable_services: crate::os_window::stable_services_allowed(),
+@@ -170,3 +170,37 @@ mod tests {
+         assert_eq!(crate::os_window::identity(), crate::os_window::LaunchIdentity::Stable);
+     }
+ }
++
++/// Optional platform update-check hook `(app_id, current_version) -> Result<Option<(tag, version, name, html_url, notes)>, String>`.
++pub type HarborUpdateHook = fn(&str, &str) -> Result<Option<(String, String, String, String, String)>, String>;
++
++static HARBOR_UPDATE_HOOK: std::sync::OnceLock<HarborUpdateHook> = std::sync::OnceLock::new();
++
++/// Registers an embedded-platform update-feed checker (e.g. Harbor feed on HarmonyOS).
++pub fn set_harbor_update_hook(hook: HarborUpdateHook) {
++    let _ = HARBOR_UPDATE_HOOK.set(hook);
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++#[allow(clippy::useless_conversion)]
++fn apply_harbor_source(updater: craft::update::updater::Updater, current_version: &str) -> craft::update::updater::Updater {
++    if let Some(&hook) = HARBOR_UPDATE_HOOK.get() {
++        let current = current_version.to_owned();
++        updater.with_source(std::sync::Arc::new(move || {
++            match hook(crate::UPDATE_APP.id, &current) {
++                Ok(Some((tag, version, name, html_url, notes))) => Ok(Some(craft::update::Release {
++                    tag,
++                    version: craft::update::parse_version(&version),
++                    name,
++                    html_url,
++                    notes,
++                    ..Default::default()
++                })),
++                Ok(None) => Ok(None),
++                Err(e) => Err(e.into()),
++            }
++        }))
++    } else {
++        updater
++    }
++}
+\ No newline at end of file
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index e1f64b8d..b22a7853 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -28,6 +28,8 @@ pub mod canvas;
+ pub mod confined_files;
+ pub mod control;
+ pub mod dialogs;
++#[cfg(not(target_arch = "wasm32"))]
++pub use dialogs::updates_ui::set_harbor_update_hook;
+ pub mod doc_window;
+ pub mod eyedropper;
+ pub mod flavor;

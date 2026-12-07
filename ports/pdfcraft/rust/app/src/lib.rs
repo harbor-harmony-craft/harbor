@@ -107,7 +107,6 @@ impl OhosFiles {
         }
         let deliveries = host::take_open_deliveries();
         if !deliveries.is_empty() {
-            let mut paths: Vec<PathBuf> = Vec::new();
             let mut contents: Vec<(String, Vec<u8>)> = Vec::new();
             let mut dropped: Vec<DroppedFile> = Vec::new();
             let pending_id = self
@@ -130,11 +129,7 @@ impl OhosFiles {
                             st.open_handles.insert(name.clone(), handle);
                         }
                         if pending_id.is_some() {
-                            if handle > 0 {
-                                paths.push(host::doc_store::uri_path(handle, &name));
-                            } else {
-                                contents.push((name, bytes));
-                            }
+                            contents.push((name, bytes));
                         } else {
                             let path = if handle > 0 {
                                 host::doc_store::uri_path(handle, &name)
@@ -153,9 +148,7 @@ impl OhosFiles {
             if let Some(id) = pending_id
                 && let Ok(mut st) = self.state.lock()
             {
-                if !paths.is_empty() {
-                    st.answers.insert(id.0, Picked::Paths(paths));
-                } else if !contents.is_empty() {
+                if !contents.is_empty() {
                     st.answers.insert(id.0, Picked::Contents(contents));
                 } else if cancelled {
                     st.answers.insert(id.0, Picked::Cancelled);
@@ -570,11 +563,28 @@ fn openharmony_app(app: openharmony_ability::OpenHarmonyApp) {
         );
         let (intake, sender) = FileIntake::new(wake.clone());
         let watch = craft::platform::watch::FileWatch::new(wake.clone()).inline();
+        let update_source: pdfcraft_ui_egui::UpdateSource = Arc::new(move || {
+            let current = pdfcraft_engine::build_info::version().to_string();
+            match host::harbor_feed::check_app_update_tuple("pdfcraft", &current) {
+                Ok(Some((tag, version, name, html_url, notes))) => {
+                    Ok(Some(craft::update::Release {
+                        tag,
+                        version: craft::update::parse_version(&version),
+                        name,
+                        html_url,
+                        notes,
+                        ..Default::default()
+                    }))
+                }
+                Ok(None) => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        });
         let services = AppServices::new(
             wake,
             Clipboard::new(OhosClipboard),
             None,
-            None,
+            Some(update_source),
             intake,
             watch,
         );

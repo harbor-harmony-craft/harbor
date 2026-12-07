@@ -22,5 +22,7 @@ log = "0.4"
 ohos-hilog-binding = "0.2"
 ohos-udmf-binding = { version = "0.0.5", features = ["api-13"] }
 ohos-udmf-sys = { version = "0.0.3", features = ["api-13"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 winit = { version = "0.30.13", features = ["rwh_06"] }
 openharmony-ability = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }

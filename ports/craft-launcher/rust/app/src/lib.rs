@@ -17,6 +17,7 @@
 mod backend;
 mod feed;
 mod host;
+mod signer_bridge;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -30,6 +31,7 @@ use napi_ohos::bindgen_prelude::Uint8Array;
 use openharmony_ability_derive::ability;
 
 use backend::{HarmonyBackend, PendingShot, Shared};
+use signer_bridge::{OAuthServer, SignRunner};
 
 struct BmRunner {
     running: AtomicBool,
@@ -64,6 +66,9 @@ impl BmRunner {
             let mut cmd = std::process::Command::new("/system/bin/bm");
             match action {
                 1 => {
+                    let _ = std::process::Command::new("/system/bin/toybox")
+                        .args(["chmod", "644", &argument])
+                        .status();
                     cmd.args(["install", "-r", "-p", &argument]);
                 }
                 2 => {
@@ -112,6 +117,8 @@ struct LauncherBridge {
     fetches: Arc<Mutex<Vec<PendingShot>>>,
     shots: Mutex<Vec<PendingShot>>,
     bm: Arc<BmRunner>,
+    signer: Arc<SignRunner>,
+    oauth: OAuthServer,
 }
 
 static BRIDGE: OnceLock<LauncherBridge> = OnceLock::new();
@@ -123,6 +130,8 @@ fn bridge() -> &'static LauncherBridge {
         fetches: Arc::new(Mutex::new(Vec::new())),
         shots: Mutex::new(Vec::new()),
         bm: Arc::new(BmRunner::new()),
+        signer: Arc::new(SignRunner::new()),
+        oauth: OAuthServer::new(),
     })
 }
 
@@ -309,4 +318,52 @@ fn bm_start(action: i32, argument: String) -> i32 {
 #[napi]
 fn bm_poll() -> String {
     bridge().bm.poll()
+}
+
+#[napi]
+fn sign_hap_start(
+    in_path: String,
+    out_path: String,
+    key_path: String,
+    cert_path: String,
+    profile_path: String,
+) -> i32 {
+    bridge()
+        .signer
+        .start(in_path, out_path, key_path, cert_path, profile_path)
+}
+
+#[napi]
+fn sign_hap_poll() -> String {
+    bridge().signer.poll()
+}
+
+#[napi]
+fn sign_generate_key_csr(key_path: String, csr_path: String, subject: String) -> String {
+    signer_bridge::generate_key_csr_sync(&key_path, &csr_path, &subject)
+}
+
+#[napi]
+fn sign_inspect_profile(profile_path: String) -> String {
+    signer_bridge::inspect_profile_sync(&profile_path)
+}
+
+#[napi]
+fn hap_extract_meta(hap_path: String) -> String {
+    signer_bridge::extract_hap_meta_sync(&hap_path)
+}
+
+#[napi]
+fn oauth_listen_start(start_port: i32, expected_state: String) -> i32 {
+    bridge().oauth.start(start_port, expected_state)
+}
+
+#[napi]
+fn oauth_listen_poll() -> String {
+    bridge().oauth.poll()
+}
+
+#[napi]
+fn oauth_listen_stop() {
+    bridge().oauth.stop();
 }

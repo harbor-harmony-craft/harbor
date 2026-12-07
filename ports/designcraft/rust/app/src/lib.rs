@@ -115,6 +115,7 @@ impl eframe::App for DesignCraftHost {
 
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
+    designcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     let pref_dir = host::app_data_dir(&ability);
     let result = host::run("DesignCraft", ability, move |cc| {
         let mut session = Session::new();

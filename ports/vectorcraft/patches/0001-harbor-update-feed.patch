@@ -1,0 +1,64 @@
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index a21b0ca4eb..a40f55822d 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -99,6 +99,7 @@ mod type_editing;
+ mod ui_fonts;
+ pub mod unsaved;
+ pub mod updates_ui;
++pub use updates_ui::set_harbor_update_hook;
+ pub mod workspaces;
+ 
+ #[cfg(test)]
+diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
+index b232aa7a5e..4b6caa2ebc 100644
+--- a/crates/ui-egui/src/updates_ui.rs
++++ b/crates/ui-egui/src/updates_ui.rs
+@@ -59,7 +59,7 @@ impl Runtime {
+     /// The updater, built on the first call in a build that allows one; `None` in a nightly.
+     fn updater(&mut self) -> Option<&mut Updater> {
+         if self.updater.is_none() && self.allowed {
+-            self.updater = Some(Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")));
++            self.updater = Some(apply_harbor_source(Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")), env!("CARGO_PKG_VERSION")));
+         }
+         self.updater.as_mut()
+     }
+@@ -761,3 +761,37 @@ mod tests {
+         crate::unsaved::finish_pending(&mut app);
+     }
+ }
++
++/// Optional platform update-check hook `(app_id, current_version) -> Result<Option<(tag, version, name, html_url, notes)>, String>`.
++pub type HarborUpdateHook = fn(&str, &str) -> Result<Option<(String, String, String, String, String)>, String>;
++
++static HARBOR_UPDATE_HOOK: std::sync::OnceLock<HarborUpdateHook> = std::sync::OnceLock::new();
++
++/// Registers an embedded-platform update-feed checker (e.g. Harbor feed on HarmonyOS).
++pub fn set_harbor_update_hook(hook: HarborUpdateHook) {
++    let _ = HARBOR_UPDATE_HOOK.set(hook);
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++#[allow(clippy::useless_conversion)]
++fn apply_harbor_source(updater: craft::update::updater::Updater, current_version: &str) -> craft::update::updater::Updater {
++    if let Some(&hook) = HARBOR_UPDATE_HOOK.get() {
++        let current = current_version.to_owned();
++        updater.with_source(std::sync::Arc::new(move || {
++            match hook(crate::UPDATE_APP.id, &current) {
++                Ok(Some((tag, version, name, html_url, notes))) => Ok(Some(craft::update::Release {
++                    tag,
++                    version: craft::update::parse_version(&version),
++                    name,
++                    html_url,
++                    notes,
++                    ..Default::default()
++                })),
++                Ok(None) => Ok(None),
++                Err(e) => Err(e.into()),
++            }
++        }))
++    } else {
++        updater
++    }
++}
+\ No newline at end of file

@@ -6,8 +6,20 @@
 
 #[path = "../../eframe-ohos-host/src/doc_store.rs"]
 pub mod doc_store;
+#[path = "../../eframe-ohos-host/src/harbor_feed.rs"]
+pub mod harbor_feed;
 #[path = "../../eframe-ohos-host/src/image_util.rs"]
 pub mod image_util;
+#[path = "../../eframe-ohos-host/src/local_web.rs"]
+pub mod local_web;
+
+#[allow(dead_code)]
+pub(crate) fn fetch_url_blocking(_url: &str, _timeout: std::time::Duration) -> Result<String, String> {
+    Err("host test stub".to_owned())
+}
+
+#[allow(dead_code)]
+pub(crate) fn request_url(_url: &str) {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AxisAction {

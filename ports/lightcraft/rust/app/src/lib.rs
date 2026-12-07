@@ -66,6 +66,7 @@ impl eframe::App for LightCraftHost {
 
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
+    lightcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     let _pref_dir = host::app_data_dir(&ability);
     lightcraft_engine::gpu::set_enabled(false);
     if let Some(tag) = host::system_language_tag()

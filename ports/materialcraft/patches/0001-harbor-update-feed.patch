@@ -1,0 +1,65 @@
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index 9242daec..d1b55a87 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -68,6 +68,8 @@ pub mod preferences;
+ mod template_card;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod updates_ui;
++#[cfg(not(target_arch = "wasm32"))]
++pub use updates_ui::set_harbor_update_hook;
+ mod user_directory;
+ mod value_editor;
+ mod view_lettering; // P3(views-w9): vw.A2
+diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
+index 3a0ed9a5..15dca8cd 100644
+--- a/crates/ui-egui/src/updates_ui.rs
++++ b/crates/ui-egui/src/updates_ui.rs
+@@ -22,7 +22,7 @@ pub(crate) struct Runtime {
+ impl Default for Runtime {
+     fn default() -> Self {
+         let updater = crate::os_window::stable_services_for(crate::os_window::identity())
+-            .then(|| Updater::new(&crate::UPDATE_APP, materialcraft_engine::VERSION).with_translator(translate));
++            .then(|| apply_harbor_source(Updater::new(&crate::UPDATE_APP, materialcraft_engine::VERSION).with_translator(translate), materialcraft_engine::VERSION));
+         Self { updater, startup_check: false, check_requested: false, repaint: None, held_check: None }
+     }
+ }
+@@ -207,3 +207,37 @@ pub(crate) fn open_prompt_for_test(app: &mut MaterialCraftApp) {
+ #[cfg(test)]
+ #[path = "updates_ui.test.rs"]
+ mod tests;
++
++/// Optional platform update-check hook `(app_id, current_version) -> Result<Option<(tag, version, name, html_url, notes)>, String>`.
++pub type HarborUpdateHook = fn(&str, &str) -> Result<Option<(String, String, String, String, String)>, String>;
++
++static HARBOR_UPDATE_HOOK: std::sync::OnceLock<HarborUpdateHook> = std::sync::OnceLock::new();
++
++/// Registers an embedded-platform update-feed checker (e.g. Harbor feed on HarmonyOS).
++pub fn set_harbor_update_hook(hook: HarborUpdateHook) {
++    let _ = HARBOR_UPDATE_HOOK.set(hook);
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++#[allow(clippy::useless_conversion)]
++fn apply_harbor_source(updater: craft_update::updater::Updater, current_version: &str) -> craft_update::updater::Updater {
++    if let Some(&hook) = HARBOR_UPDATE_HOOK.get() {
++        let current = current_version.to_owned();
++        updater.with_source(std::sync::Arc::new(move || {
++            match hook(crate::UPDATE_APP.id, &current) {
++                Ok(Some((tag, version, name, html_url, notes))) => Ok(Some(craft_update::Release {
++                    tag,
++                    version: craft_update::parse_version(&version),
++                    name,
++                    html_url,
++                    notes,
++                    ..Default::default()
++                })),
++                Ok(None) => Ok(None),
++                Err(e) => Err(e.into()),
++            }
++        }))
++    } else {
++        updater
++    }
++}
+\ No newline at end of file

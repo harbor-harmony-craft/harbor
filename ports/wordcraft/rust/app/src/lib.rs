@@ -651,6 +651,7 @@ impl host::HostApp for WordCraftApp {
 #[ability]
 fn openharmony_app(app: openharmony_ability::OpenHarmonyApp) {
     ohos_hilog_binding::hilog_info!("WordCraft ability entry reached");
+    wordcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     host::ENTRY_RAN.store(true, Ordering::Relaxed);
     host::log_info("wordcraft ability entry reached");
     let pref_dir = host::app_data_dir(&app);

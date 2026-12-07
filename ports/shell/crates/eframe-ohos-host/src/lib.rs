@@ -4,8 +4,10 @@
 //! The application only supplies an [`eframe::App`] and a [`HostApp`] implementation; nothing here
 //! is app-specific. See `ports/shell/examples/hello-eframe/src/lib.rs` for a minimal template.
 
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::time::Duration;
 
 use ohos_hilog_binding as _;
 use winit::platform::ohos::{
@@ -14,7 +16,9 @@ use winit::platform::ohos::{
 
 pub mod clipboard;
 pub mod doc_store;
+pub mod harbor_feed;
 pub mod image_util;
+pub mod local_web;
 
 /// What the host learned about the system, handed to the app each frame.
 #[derive(Clone, Default)]
@@ -488,10 +492,103 @@ pub fn set_system_language(tag: String) {
     }
 }
 
+/// Pending ArkTS HTTP text fetch state (`fetch_url_blocking` <-> `take_fetch_request` /
+/// `deliver_fetch_result`).
+struct FetchState {
+    next_id: u32,
+    queue: VecDeque<(u32, String)>,
+    waiters: HashMap<u32, mpsc::SyncSender<Result<String, String>>>,
+}
+
+impl FetchState {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            queue: VecDeque::new(),
+            waiters: HashMap::new(),
+        }
+    }
+}
+
+static FETCH_STATE: OnceLock<Mutex<FetchState>> = OnceLock::new();
+
+fn fetch_state() -> &'static Mutex<FetchState> {
+    FETCH_STATE.get_or_init(|| Mutex::new(FetchState::new()))
+}
+
+fn has_pending_fetch() -> bool {
+    fetch_state()
+        .lock()
+        .map(|st| !st.queue.is_empty())
+        .unwrap_or(false)
+}
+
+/// Performs a blocking HTTPS (or loopback HTTP) GET through ArkTS `@kit.NetworkKit` so every
+/// sandboxed Craft app inherits HarmonyOS system TLS trust, redirects, and proxy settings.
+pub fn fetch_url_blocking(url: &str, timeout: Duration) -> Result<String, String> {
+    let (tx, rx) = mpsc::sync_channel::<Result<String, String>>(1);
+    let id = {
+        let mut st = fetch_state()
+            .lock()
+            .map_err(|_| "HTTP fetch state lock poisoned".to_owned())?;
+        let id = st.next_id;
+        st.next_id = st.next_id.wrapping_add(1).max(1);
+        st.waiters.insert(id, tx);
+        st.queue.push_back((id, url.to_owned()));
+        id
+    };
+    notify_bridge();
+    match rx.recv_timeout(timeout) {
+        Ok(res) => res,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            if let Ok(mut st) = fetch_state().lock() {
+                st.waiters.remove(&id);
+                st.queue.retain(|(queued_id, _)| *queued_id != id);
+            }
+            Err("HTTP request timed out".to_owned())
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            if let Ok(mut st) = fetch_state().lock() {
+                st.waiters.remove(&id);
+            }
+            Err("HTTP request channel disconnected".to_owned())
+        }
+    }
+}
+
+/// Drains the next `<id>\t<url>` fetch request for ArkTS `@kit.NetworkKit`.
+pub fn take_host_fetch_request() -> String {
+    if let Ok(mut st) = fetch_state().lock()
+        && let Some((id, url)) = st.queue.pop_front()
+    {
+        return format!("{id}\t{url}");
+    }
+    String::new()
+}
+
+/// Completes a pending `fetch_url_blocking` request with the UTF-8 response body or error text.
+pub fn deliver_host_fetch_result(id: u32, ok: bool, body_or_error: String) {
+    let waiter = fetch_state()
+        .lock()
+        .ok()
+        .and_then(|mut st| st.waiters.remove(&id));
+    if let Some(tx) = waiter {
+        let payload = if ok {
+            Ok(body_or_error)
+        } else if body_or_error.is_empty() {
+            Err("HTTP request failed".to_owned())
+        } else {
+            Err(body_or_error)
+        };
+        let _ = tx.send(payload);
+    }
+}
+
 /// The next thing the page has to do: 0 nothing, 1 minimize, 2 maximize, 3 restore,
 /// 5 print, 7 open, 8 save, 9 picture, 10 open url, 11 start drag, 12 set title,
 /// 13 set cursor style, 14 pick save target, 15 write existing URI handle,
-/// 16 unminimize, 17 sync native title-bar button color to rendered UI darkness.
+/// 16 unminimize, 17 sync native title-bar button color to rendered UI darkness,
+/// 18 fetch HTTPS text via `@kit.NetworkKit`.
 pub fn take_request() -> i32 {
     let mut request = 0;
     with_bridge(|bridge| {
@@ -521,6 +618,9 @@ pub fn take_request() -> i32 {
             request = 12;
         }
     });
+    if request == 0 && has_pending_fetch() {
+        return 18;
+    }
     request
 }
 
@@ -1473,6 +1573,16 @@ macro_rules! export_napi_bridge {
         #[napi_derive_ohos::napi]
         fn take_title() -> String {
             $crate::take_title()
+        }
+
+        #[napi_derive_ohos::napi]
+        fn take_host_fetch_request() -> String {
+            $crate::take_host_fetch_request()
+        }
+
+        #[napi_derive_ohos::napi]
+        fn deliver_host_fetch_result(id: u32, ok: bool, body_or_error: String) {
+            $crate::deliver_host_fetch_result(id, ok, body_or_error);
         }
 
         #[napi_derive_ohos::napi]

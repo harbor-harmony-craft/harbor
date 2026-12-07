@@ -5,6 +5,7 @@ import { display, NodeContent, window } from "@kit.ArkUI";
 import { print } from "@kit.BasicServicesKit";
 import { fileIo as fs, fileUri, picker } from "@kit.CoreFileKit";
 import { pointer } from "@kit.InputKit";
+import { http } from "@kit.NetworkKit";
 import { util } from "@kit.ArkTS";
 
 /** Standard file/image UTD types accepted by `Column.allowDrop(...)` on every Craft shell page. */
@@ -63,6 +64,8 @@ export interface ShellNative {
   setWindowGeometry: (windowId: number, left: number, top: number) => void;
   takeUrl: () => string;
   takeTitle: () => string;
+  takeHostFetchRequest?: () => string;
+  deliverHostFetchResult?: (id: number, ok: boolean, bodyOrError: string) => void;
   requestClose: () => boolean;
   saveFinished: (ok: boolean, name?: string, handle?: number) => void;
   entryRan: () => boolean;
@@ -812,6 +815,9 @@ export class ShellBridge {
           activeShellAbility?.setUiDarkMode(this.native.takeUiDark());
         }
         break;
+      case 18:
+        void this.fetchText();
+        break;
       default:
         break;
     }
@@ -1080,8 +1086,25 @@ export class ShellBridge {
       return;
     }
     try {
-      if (url.startsWith("/")) {
-        const uri = fileUri.getUriFromPath(url);
+      if (url.startsWith("/") || url.startsWith("file://")) {
+        let localPath = url;
+        if (localPath.startsWith("file://")) {
+          let rest = localPath.substring(7);
+          if (rest.toLowerCase().startsWith("localhost/")) {
+            rest = rest.substring(9);
+          } else if (rest.startsWith("//")) {
+            rest = rest.substring(1);
+          }
+          try {
+            localPath = decodeURIComponent(rest);
+          } catch (_err) {
+            localPath = rest;
+          }
+          if (!localPath.startsWith("/")) {
+            localPath = `/${localPath}`;
+          }
+        }
+        const uri = fileUri.getUriFromPath(localPath);
         context.startAbility({
           action: "ohos.want.action.viewData",
           uri: uri,
@@ -1096,6 +1119,61 @@ export class ShellBridge {
       }
     } catch (error) {
       console.warn(`${this.moduleName} cannot open ${url}: ${String(error)}`);
+    }
+  }
+
+  private async fetchText(): Promise<void> {
+    if (this.native.takeHostFetchRequest === undefined || this.native.deliverHostFetchResult === undefined) {
+      return;
+    }
+    const raw = this.native.takeHostFetchRequest();
+    if (raw.length === 0) {
+      return;
+    }
+    const sep = raw.indexOf("\t");
+    if (sep <= 0) {
+      return;
+    }
+    const id = parseInt(raw.substring(0, sep), 10);
+    const url = raw.substring(sep + 1);
+    if (Number.isNaN(id) || id <= 0) {
+      return;
+    }
+    if (!url.startsWith("https://") && !url.startsWith("http://127.0.0.1:")) {
+      this.native.deliverHostFetchResult(id, false, "only HTTPS or loopback requests are allowed");
+      return;
+    }
+    const req = http.createHttp();
+    try {
+      const response: http.HttpResponse = await req.request(url, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 15000,
+        readTimeout: 20000,
+        maxLimit: 2 * 1024 * 1024,
+        header: {
+          "Accept": "application/json",
+          "User-Agent": "Harbor-Craft/1.0",
+        },
+      });
+      const code = response.responseCode;
+      if (code === 200) {
+        const body: string = typeof response.result === "string"
+          ? (response.result as string)
+          : String(response.result ?? "");
+        this.native.deliverHostFetchResult(id, true, body);
+      } else {
+        this.native.deliverHostFetchResult(id, false, `HTTP ${code}`);
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.native.deliverHostFetchResult(id, false, msg);
+    } finally {
+      try {
+        req.destroy();
+      } catch (_destroyErr) {
+        // Ignore cleanup errors.
+      }
     }
   }
 

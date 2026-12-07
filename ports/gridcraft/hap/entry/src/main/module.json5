@@ -28,6 +28,13 @@
             "entities": ["entity.system.home"],
             "actions": ["action.system.home"],
           },
+          {
+            "actions": ["ohos.want.action.viewData"],
+            "uris": [{ "scheme": "harbor-craft", "host": "apps" }]
+          }
+        ],
+        "metadata": [
+          { "name": "harbor.version", "value": "0.19.1" }
         ],
       },
     ],

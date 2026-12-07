@@ -70,6 +70,14 @@ if (Test-Path (Join-Path $i18nDir 'locales')) {
     $env:CRAFT_I18N_DIR = $i18nDir
 }
 
+$appJson5Path = Join-Path $hap 'AppScope\app.json5'
+if (Test-Path $appJson5Path) {
+    $appRawPre = Get-Content $appJson5Path -Raw
+    if ($appRawPre -match '"versionName"\s*:\s*"([^"]+)"') {
+        $env:HARBOR_APP_VERSION = $Matches[1]
+    }
+}
+
 $cargoTargetDir = if ($env:CARGO_TARGET_DIR) {
     $env:CARGO_TARGET_DIR
 } elseif (Test-Path 'D:\') {
@@ -184,6 +192,24 @@ $hapShellDir = Join-Path $hap 'entry\src\main\ets\shell'
 New-Item -ItemType Directory -Force -Path $hapShellDir | Out-Null
 Copy-Item (Join-Path $shellArkts 'ShellHost.ets') (Join-Path $hapShellDir 'ShellHost.ets') -Force
 Copy-Item (Join-Path $shellArkts 'Index.d.ts') (Join-Path $hap "entry\src\main\cpp\types\lib$LibName\Index.d.ts") -Force
+
+$appJson5Path = Join-Path $hap 'AppScope\app.json5'
+$moduleJson5Path = Join-Path $hap 'entry\src\main\module.json5'
+if ((Test-Path $appJson5Path) -and (Test-Path $moduleJson5Path)) {
+    $appRaw = Get-Content $appJson5Path -Raw
+    if ($appRaw -match '"versionName"\s*:\s*"([^"]+)"') {
+        $ver = $Matches[1]
+        $modRaw = Get-Content $moduleJson5Path -Raw
+        $modUpdated = [regex]::Replace(
+            $modRaw,
+            '(\{\s*"name"\s*:\s*"harbor\.version"\s*,\s*"value"\s*:\s*")[^"]*("\s*\})',
+            "`${1}$ver`${2}"
+        )
+        if ($modUpdated -ne $modRaw) {
+            [System.IO.File]::WriteAllText($moduleJson5Path, $modUpdated, [System.Text.UTF8Encoding]::new($false))
+        }
+    }
+}
 
 $tracked = Join-Path $hap 'build-profile.json5'
 $backup = Join-Path $hap 'build-profile.tracked.json5'

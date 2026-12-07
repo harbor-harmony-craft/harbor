@@ -22,6 +22,7 @@ serde_json = { workspace = true }
 ohos-hilog-binding = { workspace = true }
 sha2 = "0.10"
 eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host" }
+harbor-sign = { path = "../../../shell/crates/harbor-sign" }
 
 artcraft-launcher-core = { path = "../../../../upstream/craft-launcher/crates/core" }
 artcraft-launcher-ui-egui = { path = "../../../../upstream/craft-launcher/crates/ui-egui" }

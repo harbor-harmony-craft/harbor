@@ -1,0 +1,65 @@
+diff --git a/crates/ui-egui/src/dialogs/updates_ui.rs b/crates/ui-egui/src/dialogs/updates_ui.rs
+index bcb49806c..fdc799af1 100644
+--- a/crates/ui-egui/src/dialogs/updates_ui.rs
++++ b/crates/ui-egui/src/dialogs/updates_ui.rs
+@@ -37,7 +37,7 @@ impl Default for Runtime {
+     fn default() -> Self {
+         Self {
+             #[cfg(not(target_arch = "wasm32"))]
+-            updater: Some(Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION"))),
++            updater: Some(apply_harbor_source(Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")), env!("CARGO_PKG_VERSION"))),
+             #[cfg(not(target_arch = "wasm32"))]
+             startup_check: false,
+             #[cfg(not(target_arch = "wasm32"))]
+@@ -301,3 +301,37 @@ mod tests {
+         assert!(!result_window_shows(&Status::Idle, false));
+     }
+ }
++
++/// Optional platform update-check hook `(app_id, current_version) -> Result<Option<(tag, version, name, html_url, notes)>, String>`.
++pub type HarborUpdateHook = fn(&str, &str) -> Result<Option<(String, String, String, String, String)>, String>;
++
++static HARBOR_UPDATE_HOOK: std::sync::OnceLock<HarborUpdateHook> = std::sync::OnceLock::new();
++
++/// Registers an embedded-platform update-feed checker (e.g. Harbor feed on HarmonyOS).
++pub fn set_harbor_update_hook(hook: HarborUpdateHook) {
++    let _ = HARBOR_UPDATE_HOOK.set(hook);
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++#[allow(clippy::useless_conversion)]
++fn apply_harbor_source(updater: craft_update::updater::Updater, current_version: &str) -> craft_update::updater::Updater {
++    if let Some(&hook) = HARBOR_UPDATE_HOOK.get() {
++        let current = current_version.to_owned();
++        updater.with_source(std::sync::Arc::new(move || {
++            match hook(crate::UPDATE_APP.id, &current) {
++                Ok(Some((tag, version, name, html_url, notes))) => Ok(Some(craft_update::Release {
++                    tag,
++                    version: craft_update::parse_version(&version),
++                    name,
++                    html_url,
++                    notes,
++                    ..Default::default()
++                })),
++                Ok(None) => Ok(None),
++                Err(e) => Err(e.into()),
++            }
++        }))
++    } else {
++        updater
++    }
++}
+\ No newline at end of file
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index f643a4f6a..7b414897b 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -489,6 +489,8 @@ pub use dialogs::missing_fonts;
+ pub use dialogs::plugins_ui;
+ pub use dialogs::sampled_color;
+ pub use dialogs::updates_ui;
++#[cfg(not(target_arch = "wasm32"))]
++pub use dialogs::updates_ui::set_harbor_update_hook;
+ pub use dialogs::variables_panel;
+ pub use home::home_recents;
+ pub use home::online;

@@ -77,6 +77,7 @@ impl eframe::App for TextureCraftHost {
 
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
+    texturecraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     if let Some(dir) = host::app_data_dir(&ability) {
         #[cfg(unix)]
         {

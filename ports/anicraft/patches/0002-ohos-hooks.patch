@@ -1,0 +1,81 @@
+diff --git a/src/app.rs b/src/app.rs
+index 4052ca7d..e67d4df2 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -5075,12 +5075,22 @@ pub(crate) fn shrink(img: &egui::ColorImage, width: usize) -> egui::ColorImage {
+     egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba)
+ }
+ 
++static SYSTEM_OPENER: std::sync::OnceLock<fn(&std::path::Path) -> Result<(), String>> = std::sync::OnceLock::new();
++
++/// Overrides [`open_in_system`] when running under an embedded platform host (e.g. HarmonyOS).
++pub fn set_system_opener(opener: fn(&std::path::Path) -> Result<(), String>) {
++    let _ = SYSTEM_OPENER.set(opener);
++}
++
+ /// Opens a file or folder with the operating system's default handler.
+ pub(crate) fn open_in_system(path: &std::path::Path) -> Result<(), String> {
+     // Tests click every control (`i18n::tests`): they never start another program.
+     if cfg!(test) {
+         return Ok(());
+     }
++    if let Some(&opener) = SYSTEM_OPENER.get() {
++        return opener(path);
++    }
+     let mut cmd = if cfg!(target_os = "windows") {
+         let mut c = std::process::Command::new("explorer");
+         c.arg(path);
+diff --git a/src/main.rs b/src/main.rs
+index 6ad152a7..f7dc732b 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -67,7 +67,7 @@
+ mod menus;
+ mod new_symbol;
+ #[cfg(not(target_arch = "wasm32"))]
+-mod updates;
++pub mod updates;
+ mod mixed;
+ mod motion_editor;
+ mod movie_explorer;
+diff --git a/src/updates.rs b/src/updates.rs
+index 30048d4e..df3c3389 100644
+--- a/src/updates.rs
++++ b/src/updates.rs
+@@ -7,6 +7,16 @@
+ pub const APP: App = App::new("anicraft", "AniCraft", "Animation", "storytold/anicraft");
+ const VERSION: &str = env!("CARGO_PKG_VERSION");
+ 
++/// Optional platform update-check hook `(app_id, current_version) -> Result<Option<(tag, version, name, html_url, notes)>, String>`.
++pub type HarborUpdateHook = fn(&str, &str) -> Result<Option<(String, String, String, String, String)>, String>;
++
++static HARBOR_UPDATE_HOOK: std::sync::OnceLock<HarborUpdateHook> = std::sync::OnceLock::new();
++
++/// Registers an embedded-platform update-feed checker (e.g. Harbor feed on HarmonyOS).
++pub fn set_harbor_update_hook(hook: HarborUpdateHook) {
++    let _ = HARBOR_UPDATE_HOOK.set(hook);
++}
++
+ /// A pinned, nightly, or unknown launcher choice must never be replaced by a stable update.
+ fn stable_choice() -> Result<(), String> {
+     // The Nightly build's version is the Launcher's alone (`docs/nightly-release-preparation.md`),
+@@ -71,6 +81,19 @@ pub fn request(&mut self) {
+     /// Start a manual check off the UI thread; repeated requests share the running check.
+     pub fn check(&mut self, ctx: &egui::Context) {
+         self.check_using(ctx, || {
++            if let Some(&hook) = HARBOR_UPDATE_HOOK.get() {
++                let result = hook(APP.id, VERSION).map(|opt| {
++                    opt.map(|(tag, version, name, html_url, notes)| Release {
++                        tag,
++                        version: craft_update::version::parse(&version),
++                        name,
++                        html_url,
++                        notes,
++                        ..Default::default()
++                    })
++                });
++                return (result, false);
++            }
+             let result = stable_choice()
+                 .and_then(|()| Http::new(concat!("AniCraft/", env!("CARGO_PKG_VERSION"))))
+                 .and_then(|http| craft_update::check_for_update(&APP, &http, VERSION).map_err(|e| e.to_string()));

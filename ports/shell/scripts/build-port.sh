@@ -120,6 +120,16 @@ elif [ -d "$repo_root/target/deps/craft-i18n/locales" ]; then
   export CRAFT_I18N_DIR="$repo_root/target/deps/craft-i18n"
 fi
 
+version_name="$(python3 -c '
+import json, re, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    raw = re.sub(r"//.*", "", f.read())
+    raw = re.sub(r",(\s*[}\]])", r"\1", raw)
+data = json.loads(raw)
+print(data["app"]["versionName"])
+' "$hap/AppScope/app.json5")"
+export HARBOR_APP_VERSION="$version_name"
+
 cargo_target_dir="${CARGO_TARGET_DIR:-$repo_root/target/cargo/$id}"
 mkdir -p "$cargo_target_dir"
 
@@ -179,15 +189,6 @@ mkdir -p "$hap_shell_dir" "$hap/entry/src/main/cpp/types/lib$lib_name"
 cp -f "$shell_arkts/ShellHost.ets" "$hap_shell_dir/ShellHost.ets"
 cp -f "$shell_arkts/Index.d.ts" "$hap/entry/src/main/cpp/types/lib$lib_name/Index.d.ts"
 
-(
-  cd "$hap"
-  if [ ! -d "$hap/entry/oh_modules/@ohos-rs" ] || [ ! -d "$hap/oh_modules" ]; then
-    "$ohpm_bin" install --all
-  fi
-  rm -rf "$hap/entry/build"
-  "$hvigor_bin" assembleHap --mode module -p product=default -p buildMode="$profile" --no-daemon
-)
-
 version_name="$(python3 -c '
 import json, re, sys
 with open(sys.argv[1], "r", encoding="utf-8") as f:
@@ -196,6 +197,28 @@ with open(sys.argv[1], "r", encoding="utf-8") as f:
 data = json.loads(raw)
 print(data["app"]["versionName"])
 ' "$hap/AppScope/app.json5")"
+
+if [ -f "$hap/entry/src/main/module.json5" ]; then
+  python3 -c '
+import re, sys
+path, ver = sys.argv[1], sys.argv[2]
+with open(path, "r", encoding="utf-8") as f:
+    raw = f.read()
+updated = re.sub(r"(\{\s*\"name\"\s*:\s*\"harbor\.version\"\s*,\s*\"value\"\s*:\s*\")[^\"]*(\"\s*\})", rf"\g<1>{ver}\g<2>", raw)
+if updated != raw:
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(updated)
+' "$hap/entry/src/main/module.json5" "$version_name"
+fi
+
+(
+  cd "$hap"
+  if [ ! -d "$hap/entry/oh_modules/@ohos-rs" ] || [ ! -d "$hap/oh_modules" ]; then
+    "$ohpm_bin" install --all
+  fi
+  rm -rf "$hap/entry/build"
+  "$hvigor_bin" assembleHap --mode module -p product=default -p buildMode="$profile" --no-daemon
+)
 
 hap_out="$hap/entry/build/default/outputs/default/entry-default-unsigned.hap"
 if [ ! -f "$hap_out" ]; then

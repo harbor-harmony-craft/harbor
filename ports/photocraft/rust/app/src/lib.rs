@@ -61,30 +61,41 @@ impl OhosFiles {
                 st.answers.insert(id.0, picked);
             }
         }
-        for delivery in host::take_open_deliveries() {
-            let answered = if let Ok(mut st) = self.state.lock()
-                && let Some(id) = st.pending_open.take()
-            {
-                let picked = match &delivery {
-                    host::OpenDelivery::File { handle, name, bytes } => {
-                        if *handle > 0 {
-                            Picked::Paths(vec![host::doc_store::uri_path(*handle, name)])
+        let deliveries = host::take_open_deliveries();
+        if !deliveries.is_empty() {
+            let pending_id = self
+                .state
+                .lock()
+                .ok()
+                .and_then(|mut st| st.pending_open.take());
+            let mut batch: Vec<(String, Vec<u8>)> = Vec::new();
+            let mut inbox_items: Vec<(String, Vec<u8>)> = Vec::new();
+            let mut cancelled = false;
+            for delivery in deliveries {
+                match delivery {
+                    host::OpenDelivery::Cancelled => cancelled = true,
+                    host::OpenDelivery::File { name, bytes, .. } => {
+                        if pending_id.is_some() {
+                            batch.push((name, bytes));
                         } else {
-                            Picked::Contents(vec![(name.clone(), bytes.clone())])
+                            inbox_items.push((name, bytes));
                         }
                     }
-                    host::OpenDelivery::Cancelled => Picked::Cancelled,
-                };
-                st.answers.insert(id.0, picked);
-                true
-            } else {
-                false
-            };
-            if !answered
-                && let host::OpenDelivery::File { name, bytes, .. } = delivery
+                }
+            }
+            if let Some(id) = pending_id
+                && let Ok(mut st) = self.state.lock()
+            {
+                if !batch.is_empty() {
+                    st.answers.insert(id.0, Picked::Contents(batch));
+                } else if cancelled {
+                    st.answers.insert(id.0, Picked::Cancelled);
+                }
+            }
+            if !inbox_items.is_empty()
                 && let Ok(mut inbox) = drop_inbox.lock()
             {
-                inbox.push((name, bytes));
+                inbox.extend(inbox_items);
             }
         }
         if let Ok(mut q) = host::inbox().lock() {
@@ -331,6 +342,7 @@ impl host::HostApp for PhotoCraftHostApp {
 #[ability]
 fn openharmony_app(app: openharmony_ability::OpenHarmonyApp) {
     ohos_hilog_binding::hilog_info!("PhotoCraft ability entry reached");
+    photocraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     host::ENTRY_RAN.store(true, Ordering::Relaxed);
     host::log_info("photocraft ability entry reached");
     let pref_dir = host::app_data_dir(&app);

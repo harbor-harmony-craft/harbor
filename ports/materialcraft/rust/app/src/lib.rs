@@ -73,6 +73,7 @@ impl eframe::App for MaterialCraftHost {
 
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
+    materialcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     let data_dir = host::app_data_dir(&ability);
     if let Some(dir) = &data_dir {
         #[cfg(unix)]

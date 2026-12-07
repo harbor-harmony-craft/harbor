@@ -65,6 +65,7 @@ impl eframe::App for FilmCraftHost {
 
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
+    filmcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     if let Some(dir) = host::app_data_dir(&ability) {
         #[cfg(unix)]
         {

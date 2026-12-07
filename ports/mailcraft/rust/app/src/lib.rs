@@ -525,6 +525,7 @@ fn build_services(
     );
     let sign_in_ctx = ctx.clone();
     let revoke_ctx = ctx.clone();
+    let update_ctx = ctx.clone();
 
     Services {
         platform_calls,
@@ -759,6 +760,34 @@ fn build_services(
                     passwords.get(origin).cloned()
                 });
                 mailcraft_ui_egui::DavDone { download }
+            })
+        })),
+        update_check: Some(Box::new(move |_pre_releases| {
+            background(&update_ctx, "update check", move || {
+                match host::harbor_feed::check_app_update_tuple("mailcraft", "0.16.0") {
+                    Ok(Some((_, ver, _, html_url, _))) => {
+                        let version = mailcraft_model::update::Version::parse(&ver)
+                            .ok_or_else(|| format!("invalid MailCraft version in Harbor feed: {ver}"))?;
+                        Ok(mailcraft_model::update::Release {
+                            version,
+                            page: html_url,
+                            security: false,
+                            assets: Vec::new(),
+                        })
+                    }
+                    Ok(None) => Ok(mailcraft_model::update::Release {
+                        version: mailcraft_model::update::Version {
+                            major: 0,
+                            minor: 0,
+                            patch: 0,
+                            suffix: String::new(),
+                        },
+                        page: host::harbor_feed::DEFAULT_RELEASE_PAGE.to_owned(),
+                        security: false,
+                        assets: Vec::new(),
+                    }),
+                    Err(e) => Err(e),
+                }
             })
         })),
         development_build: true,

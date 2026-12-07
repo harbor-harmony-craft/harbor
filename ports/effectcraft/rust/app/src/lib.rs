@@ -67,6 +67,7 @@ impl eframe::App for EffectCraftHost {
 
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
+    effectcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     let _pref_dir = host::app_data_dir(&ability);
     let result = host::run("EffectCraft", ability, |cc| {
         effectcraft_ui_egui::framework::install_headless(&cc.egui_ctx);

@@ -424,6 +424,7 @@ impl eframe::App for VectorCraftHost {
 
 #[ability]
 pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
+    vectorcraft_ui_egui::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     let _pref_dir = host::app_data_dir(&ability);
     if let Some(tag) = host::system_language_tag() {
         vectorcraft_ui_egui::i18n::set_system_locales(&[tag]);

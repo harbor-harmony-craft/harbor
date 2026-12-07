@@ -73,6 +73,8 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
             }
         }
     }
+    anicraft_app::app::set_system_opener(host::local_web::open_local_path);
+    anicraft_app::updates::set_harbor_update_hook(host::harbor_feed::check_app_update_tuple);
     let result = host::run("AniCraft", ability, |cc| {
         let session = Session::new(anicraft_engine::doc::sample::demo());
         let app = App::new(cc, session, None);
