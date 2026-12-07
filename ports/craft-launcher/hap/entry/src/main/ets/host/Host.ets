@@ -8,7 +8,7 @@
 
 import { bundleManager, common, Want } from "@kit.AbilityKit";
 import { BusinessError } from "@kit.BasicServicesKit";
-import { Environment, fileIo as fs, fileUri } from "@kit.CoreFileKit";
+import { Environment, fileIo as fs, fileUri, picker } from "@kit.CoreFileKit";
 import { http } from "@kit.NetworkKit";
 import { AgcSigner, SignedHapResult, SignerNative } from "./AgcSigner";
 
@@ -58,6 +58,8 @@ export class HostWorker {
   private readonly installedAbilities: Map<string, string> = new Map();
   private bm: BmRun | undefined = undefined;
   private readonly bmQueue: BmRun[] = [];
+  private appDownloadDir: string = "";
+  private appDownloadDirPromise: Promise<string> | undefined = undefined;
 
   constructor(context: common.UIAbilityContext, rawNative: ESObject) {
     this.context = context;
@@ -178,14 +180,92 @@ export class HostWorker {
   // ---- downloads -----------------------------------------------------------------------
 
   private download(id: number, url: string, offset: number, max: number, key: string): void {
+    this.downloadAsync(id, url, offset, max, key).catch((error: Error) => {
+      this.finish(id, 0, errorMessage(error));
+    });
+  }
+
+  private async ensureAppDownloadDir(): Promise<string> {
+    if (this.appDownloadDir.length > 0) {
+      try {
+        if (fs.accessSync(this.appDownloadDir)) {
+          return this.appDownloadDir;
+        }
+      } catch (_error) {
+        this.appDownloadDir = "";
+      }
+    }
+    if (this.appDownloadDirPromise !== undefined) {
+      return this.appDownloadDirPromise;
+    }
+    const pending: Promise<string> = this.resolveAppDownloadDir().finally(() => {
+      this.appDownloadDirPromise = undefined;
+    });
+    this.appDownloadDirPromise = pending;
+    return pending;
+  }
+
+  private async resolveAppDownloadDir(): Promise<string> {
+    try {
+      const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+      options.pickerMode = picker.DocumentPickerMode.DOWNLOAD;
+      const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(this.context);
+      const uris: string[] = await docPicker.save(options);
+      if (uris.length === 0 || uris[0].length === 0) {
+        throw new Error("DocumentPickerMode.DOWNLOAD returned no URI");
+      }
+      const dirPath: string = new fileUri.FileUri(uris[0]).path;
+      ensureDir(dirPath);
+      this.appDownloadDir = dirPath;
+      console.info(`harbor: app download dir = ${dirPath}`);
+      return dirPath;
+    } catch (pickerErr) {
+      console.warn(`harbor: DocumentPickerMode.DOWNLOAD failed (${errorMessage(pickerErr)}), trying Download fallback`);
+      try {
+        const root: string = Environment.getUserDownloadDir();
+        const fallback: string = `${root}/${this.context.abilityInfo.bundleName}`;
+        ensureDir(fallback);
+        this.appDownloadDir = fallback;
+        console.info(`harbor: app download dir (fallback) = ${fallback}`);
+        return fallback;
+      } catch (_fallbackErr) {
+        throw new Error(`无法访问系统下载目录：${errorMessage(pickerErr)}`);
+      }
+    }
+  }
+
+  private async downloadAsync(id: number, url: string, offset: number, max: number, key: string): Promise<void> {
     if (!/^https?:\/\//.test(url)) {
       this.finish(id, 0, "the download link is not a web address");
       return;
     }
     const start: number = Number.isNaN(offset) || offset < 0 ? 0 : offset;
     const limit: number = Number.isNaN(max) || max <= 0 ? 512 * 1024 * 1024 : max;
-    const dir: string = `${this.context.cacheDir}/harbor`;
+    const dir: string = await this.ensureAppDownloadDir();
     ensureDir(dir);
+
+    const targetName: string = urlFileName(url);
+    if (start === 0 && isPlainHapName(targetName)) {
+      const cachedPath: string = `${dir}/${targetName}`;
+      try {
+        if (fs.accessSync(cachedPath)) {
+          const stat: fs.Stat = fs.statSync(cachedPath);
+          if (stat.size > 0 && stat.size <= limit) {
+            console.info(`harbor: reusing cached HAP ${cachedPath} (${stat.size} bytes)`);
+            this.native.hostProgress(id, stat.size, stat.size);
+            this.finish(id, 1, `${cachedPath}\t${stat.size}`);
+            return;
+          }
+        }
+      } catch (_error) {}
+    }
+
+    const preControl: number = this.native.hostControl(id);
+    if (preControl === 1 || preControl === 2) {
+      this.finish(id, preControl === 2 ? 3 : 2, `${start}`);
+      return;
+    }
+
     // One file per app, so a paused download resumes into the bytes already there.
     const path: string = `${dir}/${safeKey(key, id)}.hap.part`;
     const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE);
@@ -310,13 +390,23 @@ export class HostWorker {
   // ---- installing ----------------------------------------------------------------------
 
   private stage(id: number, source: string, name: string): void {
+    this.stageAsync(id, source, name).catch((error: Error) => {
+      this.finish(id, 0, errorMessage(error));
+    });
+  }
+
+  private async stageAsync(id: number, source: string, name: string): Promise<void> {
     if (!isPlainHapName(name)) {
       this.finish(id, 0, "the release names a file the launcher will not write");
       return;
     }
-    const dir: string = `${this.context.cacheDir}/harbor`;
+    const dir: string = await this.ensureAppDownloadDir();
     ensureDir(dir);
     const destination: string = `${dir}/${name}`;
+    if (source === destination) {
+      this.finish(id, 1, destination);
+      return;
+    }
     unlinkQuiet(destination);
     try {
       fs.renameSync(source, destination);
@@ -336,25 +426,23 @@ export class HostWorker {
   }
 
   private async performSignedInstall(id: number, path: string, _bundle: string): Promise<void> {
-    try {
-      let outcome: InstallAttemptOutcome = await this.signStageAndBmInstall(path, false);
-      if (outcome.effectiveExit !== 0 && outcome.usedCache && isSignatureError(outcome.output)) {
-        console.info(`harbor: cached profile rejected for ${outcome.bundleName}, renewing`);
-        this.signer.invalidateProfile(outcome.bundleName);
-        outcome = await this.signStageAndBmInstall(path, true);
-      }
-      this.finish(id, 1, `bm\t${outcome.effectiveExit}\t${outcome.output}`);
-    } finally {
-      unlinkQuiet(path);
+    let outcome: InstallAttemptOutcome = await this.signStageAndBmInstall(path, false);
+    if (outcome.effectiveExit !== 0 && outcome.usedCache && isSignatureError(outcome.output)) {
+      console.info(`harbor: cached profile rejected for ${outcome.bundleName}, renewing`);
+      this.signer.invalidateProfile(outcome.bundleName);
+      outcome = await this.signStageAndBmInstall(path, true);
     }
+    this.finish(id, 1, `bm\t${outcome.effectiveExit}\t${outcome.output}`);
   }
 
   private async signStageAndBmInstall(
     unsignedPath: string,
     forceRenewProfile: boolean,
   ): Promise<InstallAttemptOutcome> {
-    const res: SignedHapResult = await this.signer.prepareSignedHap(unsignedPath, forceRenewProfile);
+    const dir: string = await this.ensureAppDownloadDir();
+    const res: SignedHapResult = await this.signer.prepareSignedHap(unsignedPath, forceRenewProfile, dir);
     try {
+      console.info(`harbor: running bm install -r -p ${res.signedPath}`);
       const bmRes: BmOutcome = await this.runBmAsync(1, res.signedPath);
       return {
         effectiveExit: bmRes.effectiveExit,
@@ -449,24 +537,23 @@ export class HostWorker {
   }
 
   private open(id: number, path: string): void {
+    this.openAsync(id, path).catch((error: Error) => {
+      this.finish(id, 0, `couldn't show it (${errorMessage(error)})`);
+    });
+  }
+
+  private async openAsync(id: number, path: string): Promise<void> {
     let target: string = path;
     if (target.length === 0) {
-      try {
-        target = `${Environment.getUserDownloadDir()}/harbor`;
-      } catch (_error) {
-        this.finish(id, 0, "Craft Launcher needs permission to read your Download folder");
-        return;
-      }
+      target = await this.ensureAppDownloadDir();
     }
     const want: Want = {
       action: "ohos.want.action.viewData",
       uri: docsUriForPath(target),
       type: "general.directory",
     };
-    this.context
-      .startAbility(want)
-      .then(() => this.finish(id, 1, ""))
-      .catch((error: Error) => this.finish(id, 0, `couldn't show it (${error.message})`));
+    await this.context.startAbility(want);
+    this.finish(id, 1, "");
   }
 
   // ---- package manager -----------------------------------------------------------------
@@ -568,6 +655,13 @@ function errorMessage(error: Object): string {
     return error.message;
   }
   return `${error}`;
+}
+
+function urlFileName(url: string): string {
+  const noFrag: string = url.split("#")[0];
+  const noQuery: string = noFrag.split("?")[0];
+  const slash: number = noQuery.lastIndexOf("/");
+  return slash >= 0 ? noQuery.substring(slash + 1) : noQuery;
 }
 
 function isPlainHapName(name: string): boolean {

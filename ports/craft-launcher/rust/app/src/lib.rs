@@ -66,6 +66,18 @@ impl BmRunner {
             let mut cmd = std::process::Command::new("/system/bin/bm");
             match action {
                 1 => {
+                    let canonical = std::fs::canonicalize(&argument)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|e| format!("err:{e}"));
+                    let size = std::fs::metadata(&argument)
+                        .map(|m| m.len().to_string())
+                        .unwrap_or_else(|e| format!("err:{e}"));
+                    ohos_hilog_binding::hilog_info!(
+                        "harbor bm install: arg={} canonical={} size={}",
+                        argument,
+                        canonical,
+                        size
+                    );
                     let _ = std::process::Command::new("/system/bin/toybox")
                         .args(["chmod", "644", &argument])
                         .status();
@@ -88,6 +100,11 @@ impl BmRunner {
                     let stderr = String::from_utf8_lossy(&out.stderr);
                     if !stderr.is_empty() {
                         combined.push_str(&stderr);
+                    }
+                    if action == 1 && (code != 0 || combined.to_ascii_lowercase().contains("error:")) {
+                        ohos_hilog_binding::hilog_warn!(
+                            "harbor bm install finished code={code}: {combined}"
+                        );
                     }
                     format!("done:{code}\n{combined}")
                 }

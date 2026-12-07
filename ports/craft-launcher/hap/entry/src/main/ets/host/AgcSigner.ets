@@ -161,7 +161,7 @@ export class AgcSigner {
   }
 
   /** Signs `unsignedPath` for the active account + registered devices. */
-  async prepareSignedHap(unsignedPath: string, forceRenewProfile: boolean): Promise<SignedHapResult> {
+  async prepareSignedHap(unsignedPath: string, forceRenewProfile: boolean, outDir?: string): Promise<SignedHapResult> {
     const rawMeta: string = this.native.hapExtractMeta(unsignedPath);
     const meta: HapMetaResult = JSON.parse(rawMeta) as HapMetaResult;
     if (!meta.ok || meta.bundleName.length === 0) {
@@ -184,9 +184,10 @@ export class AgcSigner {
       material = await this.ensureMaterial(session, meta.bundleName, meta.acl);
     }
 
-    const signedDir: string = `${this.context.cacheDir}/harbor`;
+    const signedDir: string = outDir && outDir.length > 0 ? outDir : `${this.context.cacheDir}/harbor`;
     ensureDir(signedDir);
-    const signedPath: string = `${signedDir}/signed-${meta.bundleName}-${Date.now()}.hap`;
+    const signedPath: string = `${signedDir}/signed_install.hap`;
+    removeFile(signedPath);
     console.info(`harbor: signing HAP to ${signedPath}`);
     await this.runSignAsync(unsignedPath, signedPath, material);
     console.info(`harbor: finished signing HAP for ${meta.bundleName}`);

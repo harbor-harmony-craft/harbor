@@ -59,6 +59,7 @@ for ($i = 0; $i -lt 25; $i++) {
 }
 
 & $hdc -t $DeviceKey shell "aa force-stop com.hdassistant.app" | Out-Null
+& $hdc -t $DeviceKey shell "rm -f '$remotePath'" | Out-Null
 
 if (-not $installed) {
     throw "Timed out waiting for HDAssistant to install $BundleName (prevTime='$prevTime')"

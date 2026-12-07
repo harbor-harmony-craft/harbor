@@ -691,6 +691,7 @@ impl HarmonyBackend {
                     return;
                 }
                 if job.asset.size > 0 && bytes != job.asset.size {
+                    let _ = std::fs::remove_file(&path);
                     self.fail(app, "the downloaded file isn't the size the release published".into());
                     return;
                 }
@@ -982,6 +983,9 @@ impl HarmonyBackend {
         }
         let expected = job.asset.sha256.clone().unwrap_or_default();
         if digest != expected {
+            if let Some(ref p) = job.path {
+                let _ = std::fs::remove_file(p);
+            }
             self.fail(app, "the download didn't match its published checksum, so it was thrown away".into());
             return;
         }
