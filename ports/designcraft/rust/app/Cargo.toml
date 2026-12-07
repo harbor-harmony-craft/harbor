@@ -1,0 +1,30 @@
+[package]
+name = "designcraft-ohos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "designcraft_ohos"
+crate-type = ["cdylib"]
+
+[dependencies]
+eframe = { workspace = true }
+winit = { workspace = true }
+openharmony-ability = { workspace = true }
+openharmony-ability-derive = { workspace = true }
+napi-ohos = { workspace = true }
+napi-derive-ohos = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+ohos-hilog-binding = { workspace = true }
+eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host" }
+
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+designcraft-engine = { path = "../../../../upstream/designcraft/crates/engine" }
+designcraft-ui-egui = { path = "../../../../upstream/designcraft/crates/ui-egui" }
+
+[build-dependencies]
+napi-build-ohos = "1.2"

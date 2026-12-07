@@ -1,0 +1,6 @@
+{
+  "name": "libvectorcraft_ohos.so",
+  "types": "./Index.d.ts",
+  "version": "0.1.0",
+  "description": "VectorCraft HarmonyOS native ability bridge"
+}

@@ -1,0 +1,38 @@
+diff --git a/crates/ui-egui/src/theme/font_fallback.rs b/crates/ui-egui/src/theme/font_fallback.rs
+index 7d99a7e..ebc2cf0 100644
+--- a/crates/ui-egui/src/theme/font_fallback.rs
++++ b/crates/ui-egui/src/theme/font_fallback.rs
+@@ -196,6 +196,10 @@ pub(super) fn cjk_han_japanese() -> Vec<(String, u32)> {
+     v.push((format!("{win}\\msgothic.ttc"), 0)); // MS Gothic
+     v.push((format!("{mac}/ヒラギノ角ゴシック W3.ttc"), 0)); // Hiragino Sans
+     v.extend(noto_cjk("jp", 0));
++    // HarmonyOS ships a region-merged CJK collection in /system/fonts (index 0 is Japanese).
++    if cfg!(target_env = "ohos") {
++        v.push(("/system/fonts/NotoSansCJK-Regular.ttc".into(), 0));
++    }
+     v
+ }
+ 
+@@ -218,6 +222,11 @@ pub(super) fn cjk_han_simplified() -> Vec<(String, u32)> {
+         v.push((format!("{d}/wenquanyi/wqy-microhei.ttc"), 0));
+         v.push((format!("{d}/wqy-microhei.ttc"), 0));
+     }
++    // HarmonyOS's own Simplified Chinese face, then its region-merged collection (index 2 is SC).
++    if cfg!(target_env = "ohos") {
++        v.push(("/system/fonts/HarmonyOS_Sans_SC.ttf".into(), 0));
++        v.push(("/system/fonts/NotoSansCJK-Regular.ttc".into(), 2));
++    }
+     v
+ }
+ 
+@@ -231,6 +240,10 @@ pub(super) fn cjk_hangul() -> Vec<(String, u32)> {
+     v.push((format!("{win}\\malgun.ttf"), 0)); // Malgun Gothic
+     v.push((format!("{mac}/AppleSDGothicNeo.ttc"), 0));
+     v.extend(noto_cjk("kr", 1));
++    // HarmonyOS's region-merged collection carries Hangul at index 1.
++    if cfg!(target_env = "ohos") {
++        v.push(("/system/fonts/NotoSansCJK-Regular.ttc".into(), 1));
++    }
+     v
+ }
+ 

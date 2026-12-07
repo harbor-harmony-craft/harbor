@@ -1,0 +1,33 @@
+[package]
+name = "gridcraft-ohos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# GridCraft on the OpenHarmony host: the adapter from the upstream `SheetApp` to an eframe
+# application, the `Services` the host's bridge feeds, and the ability entry. The library is named
+# after the HAP module, so the page's `import("libgridcraft_ohos.so")` finds it.
+[lib]
+name = "gridcraft_ohos"
+crate-type = ["cdylib"]
+
+[dependencies]
+eframe = { workspace = true }
+winit = { workspace = true }
+openharmony-ability = { workspace = true }
+openharmony-ability-derive = { workspace = true }
+napi-ohos = { workspace = true }
+napi-derive-ohos = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+ohos-hilog-binding = { workspace = true }
+eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host" }
+
+# The app whose UI this port drives: the upstream engine and egui frontend, untouched.
+gridcraft-engine = { path = "../../../../upstream/gridcraft/crates/engine" }
+gridcraft-ui-egui = { path = "../../../../upstream/gridcraft/crates/ui-egui" }
+
+[build-dependencies]
+napi-build-ohos = "1.2"

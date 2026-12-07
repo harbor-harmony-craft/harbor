@@ -1,0 +1,44 @@
+[workspace]
+members = ["app"]
+resolver = "3"
+
+[workspace.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow"] }
+winit = { version = "0.30.13", features = ["rwh_06"] }
+openharmony-ability = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+openharmony-ability-derive = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+napi-ohos = { version = "1.2", features = ["tokio_rt"] }
+napi-derive-ohos = "1.2"
+log = "0.4"
+serde_json = "1"
+ohos-hilog-binding = "0.2"
+
+[patch."https://github.com/harmony-contrib/openharmony-ability"]
+openharmony-ability = { path = "../../../target/deps/ability-patched/crates/ability" }
+openharmony-ability-derive = { path = "../../../target/deps/ability-patched/crates/derive" }
+
+[patch."https://github.com/storytold/winit.git"]
+winit = { path = "../../../target/deps/winit-merged" }
+
+[patch.crates-io]
+winit = { path = "../../../target/deps/winit-merged" }
+glutin = { path = "../../../target/deps/glutin-patched/glutin" }
+glutin-winit = { path = "../../../target/deps/glutin-patched/glutin-winit" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "3cf0d83ecf83ebe1c9f820afeb2bacaf5472d560" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "3cf0d83ecf83ebe1c9f820afeb2bacaf5472d560" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "3cf0d83ecf83ebe1c9f820afeb2bacaf5472d560" }
+hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "3cf0d83ecf83ebe1c9f820afeb2bacaf5472d560" }
+hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "3cf0d83ecf83ebe1c9f820afeb2bacaf5472d560" }
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "3cf0d83ecf83ebe1c9f820afeb2bacaf5472d560" }
+linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "3cf0d83ecf83ebe1c9f820afeb2bacaf5472d560" }
+skrifa = { git = "https://github.com/storytold/craft-libs", rev = "3cf0d83ecf83ebe1c9f820afeb2bacaf5472d560" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }
+egui_extras = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }

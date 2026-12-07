@@ -1,0 +1,26 @@
+[package]
+name = "eframe-ohos-host"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Shared HarmonyOS host for any eframe application: ability lifecycle, winit window commands,
+# native OH_Pasteboard clipboard, on-demand redraw, close guard, and the ArkTS service bridge
+# (file pickers, printing, picture picker, URLs, theme/language).
+[lib]
+crate-type = ["lib"]
+
+[features]
+default = ["glow"]
+glow = ["eframe/glow"]
+wgpu = ["eframe/wgpu"]
+
+[dependencies]
+eframe = { version = "0.37", default-features = false }
+log = "0.4"
+ohos-hilog-binding = "0.2"
+ohos-udmf-binding = { version = "0.0.5", features = ["api-13"] }
+ohos-udmf-sys = { version = "0.0.3", features = ["api-13"] }
+winit = { version = "0.30.13", features = ["rwh_06"] }
+openharmony-ability = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }

@@ -1,0 +1,27 @@
+[workspace]
+members = ["app"]
+resolver = "3"
+
+[workspace.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow"] }
+winit = { version = "0.30.13", features = ["rwh_06", "no-ime-reset-completed"] }
+openharmony-ability = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+openharmony-ability-derive = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+napi-ohos = { version = "1.2", features = ["tokio_rt"] }
+napi-derive-ohos = "1.2"
+log = "0.4"
+serde_json = "1"
+ohos-hilog-binding = "0.2"
+
+[patch."https://github.com/harmony-contrib/openharmony-ability"]
+openharmony-ability = { path = "../../../target/deps/ability-patched/crates/ability" }
+openharmony-ability-derive = { path = "../../../target/deps/ability-patched/crates/derive" }
+
+[patch."https://github.com/storytold/winit.git"]
+winit = { path = "../../../target/deps/winit-merged" }
+
+[patch."https://github.com/UCSLabs/winit"]
+winit = { path = "../../../target/deps/winit-merged" }
+
+[patch.crates-io]
+winit = { path = "../../../target/deps/winit-merged" }

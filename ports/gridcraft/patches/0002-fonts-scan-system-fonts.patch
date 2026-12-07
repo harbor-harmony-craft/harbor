@@ -1,0 +1,17 @@
+diff --git a/crates/ui-egui/src/fonts.rs b/crates/ui-egui/src/fonts.rs
+index da7dd57..a78a2a5 100644
+--- a/crates/ui-egui/src/fonts.rs
++++ b/crates/ui-egui/src/fonts.rs
+@@ -89,6 +89,12 @@ pub fn system_font_dirs() -> Vec<PathBuf> {
+                 dirs.push(h.join(".local/share/fonts"));
+             }
+         }
++        // HarmonyOS keeps its faces (HarmonyOS Sans and the Noto fallbacks) in /system/fonts; there
++        // is no /usr/share/fonts, so without this the app only sees its embedded faces. Rust's
++        // OHOS targets report `target_os = "linux"` and mark themselves with `target_env = "ohos"`.
++        if cfg!(target_env = "ohos") {
++            dirs.push("/system/fonts".into());
++        }
+         dirs
+     }
+ }

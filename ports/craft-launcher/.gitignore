@@ -1,0 +1,17 @@
+build.log
+hap/.hvigor/
+hap/.idea/
+hap/build/
+hap/oh_modules/
+hap/entry/build/
+hap/entry/oh_modules/
+
+signing/
+
+hap/entry/libs/arm64-v8a/*.so
+hap/entry/libs/x86_64/*.so
+
+hap/build-profile.signable.json5
+tools/feed/target/
+*.bak
+*.orig.json5

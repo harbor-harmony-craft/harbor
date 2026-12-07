@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Craft Launcher for HarmonyOS PC"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Craft Launcher for HarmonyOS PC"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Craft Launcher"
+    },
+    {
+      "name": "reason_user_file",
+      "value": "Reads app packages it has downloaded so the system installer can install them."
+    },
+    {
+      "name": "reason_download_dir",
+      "value": "Stages a downloaded app package in Download so the system installer can read it."
+    }
+  ]
+}

@@ -1,0 +1,596 @@
+// The HarmonyOS half of Craft Launcher's backend: runs what only this system can, for the Rust
+// backend that decides what to do.
+//
+// The Rust UI queues one request line at a time (`id<TAB>kind<TAB>fields…`). This class runs it
+// and answers against that id; every policy decision — which release, which checksum, when an
+// install counts as done — stays in Rust. Network, files, the package manager and the installer
+// hand-off live here because ArkTS is the only side that may use them.
+
+import { bundleManager, common, Want } from "@kit.AbilityKit";
+import { BusinessError } from "@kit.BasicServicesKit";
+import { Environment, fileIo as fs, fileUri } from "@kit.CoreFileKit";
+import { http } from "@kit.NetworkKit";
+
+export interface LauncherNative {
+  takeFetchRequest: () => string;
+  screenshotResult: (id: number, data: Uint8Array) => void;
+  screenshotFailed: (id: number) => void;
+  takeHostRequest: () => string;
+  hostResult: (id: number, status: number, text: string) => void;
+  hostProgress: (id: number, done: number, total: number) => void;
+  hostControl: (id: number) => number;
+  bmStart: (action: number, argument: string) => number;
+  bmPoll: () => string;
+}
+
+/// One download the shell is running, so a cancel or pause can stop it in place.
+interface RunningDownload {
+  request: http.HttpRequest;
+  file: fs.File;
+  path: string;
+  written: number;
+  done: boolean;
+}
+
+/// One package-manager run. `action` 1 installs a staged HAP, 2 removes a bundle. Only one `bm`
+/// child runs at a time, so a second request waits in `bmQueue`.
+interface BmRun {
+  action: number;
+  argument: string;
+  rustId: number;
+  started: boolean;
+  /// An install that may need HDAssistant when the package manager refuses the package.
+  fallbackToHda: boolean;
+}
+
+const USER_AGENT = "CraftLauncher-HarmonyOS/1.0";
+
+/// Bundle of HDAssistant, whose installer signs a HAP for this device and installs it.
+const HDA_BUNDLE = "com.hdassistant.app";
+const HDA_INSTALLER = "InstallerAbility";
+
+export class HostWorker {
+  private readonly context: common.UIAbilityContext;
+  private readonly native: LauncherNative;
+  private readonly downloads: Map<number, RunningDownload> = new Map();
+  private bm: BmRun | undefined = undefined;
+  private readonly bmQueue: BmRun[] = [];
+
+  constructor(context: common.UIAbilityContext, rawNative: ESObject) {
+    this.context = context;
+    this.native = rawNative as LauncherNative;
+  }
+
+  /// Runs whatever the Rust backend queued, a few requests per tick, and finishes a running
+  /// package-manager job.
+  pump(): void {
+    if (this.bm !== undefined && !this.bm.started) {
+      this.runBm();
+    }
+    this.pollBm();
+    for (let i = 0; i < 4; i++) {
+      const line: string = this.native.takeHostRequest();
+      if (line.length === 0) {
+        return;
+      }
+      this.dispatch(line);
+    }
+  }
+
+  private dispatch(line: string): void {
+    const fields: string[] = line.split("\t");
+    if (fields.length < 2) {
+      return;
+    }
+    const id: number = Number.parseInt(fields[0], 10);
+    if (Number.isNaN(id)) {
+      return;
+    }
+    const kind: string = fields[1];
+    console.info(`harbor: request ${id} ${kind}`);
+    try {
+      switch (kind) {
+        case "release":
+          this.fetchRelease(id, fields[2]);
+          break;
+        case "download":
+          // id, download, offset, max, url, key
+          this.download(id, fields[4], Number.parseInt(fields[2], 10), Number.parseInt(fields[3], 10), fields[5]);
+          break;
+        case "stage":
+          this.stage(id, fields[2], fields[3]);
+          break;
+        case "install":
+          this.install(id, fields[2], fields[3]);
+          break;
+        case "query":
+          this.query(id, fields[2]);
+          break;
+        case "installed":
+          this.installed(id, fields.slice(2));
+          break;
+        case "launch":
+          this.launch(id, fields[2]);
+          break;
+        case "uninstall":
+          this.uninstall(id, fields[2]);
+          break;
+        case "open":
+          this.open(id, fields[2]);
+          break;
+        case "remember":
+          this.remember(fields[2], fields[3]);
+          this.finish(id, 1, "");
+          break;
+        case "forget":
+          this.forget(fields[2]);
+          this.finish(id, 1, "");
+          break;
+        default:
+          this.finish(id, 0, `Craft Launcher doesn't know the request "${kind}"`);
+          break;
+      }
+    } catch (error) {
+      this.finish(id, 0, errorMessage(error));
+    }
+  }
+
+  // ---- release feeds -------------------------------------------------------------------
+
+  private fetchRelease(id: number, url: string): void {
+    if (!/^https:\/\//.test(url) && !isLocalTestUrl(url)) {
+      this.finish(id, 0, "only HTTPS documents are fetched");
+      return;
+    }
+    const request = http.createHttp();
+    request
+      .request(url, {
+        method: http.RequestMethod.GET,
+        header: {
+          "Accept": "application/vnd.github+json",
+          "User-Agent": USER_AGENT,
+        },
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 20000,
+        readTimeout: 30000,
+      })
+      .then((response: http.HttpResponse) => {
+        const code: number = response.responseCode;
+        const body: string = typeof response.result === "string" ? (response.result as string) : "";
+        console.info(`harbor: document ${id} answered HTTP ${code}, ${body.length} characters`);
+        if (code === 200 && body.length > 0) {
+          this.finish(id, 1, body);
+        } else if (code === 200 || code === 404) {
+          // No feed at the pinned tag yet, or an app with no release: the Rust side knows which.
+          this.finish(id, 1, "");
+        } else {
+          this.finish(id, 0, `HTTP ${code}`);
+        }
+        request.destroy();
+      })
+      .catch((error: Error) => {
+        request.destroy();
+        this.finish(id, 0, `couldn't reach the release server (${error.message})`);
+      });
+  }
+
+  // ---- downloads -----------------------------------------------------------------------
+
+  private download(id: number, url: string, offset: number, max: number, key: string): void {
+    if (!/^https?:\/\//.test(url)) {
+      this.finish(id, 0, "the download link is not a web address");
+      return;
+    }
+    const start: number = Number.isNaN(offset) || offset < 0 ? 0 : offset;
+    const limit: number = Number.isNaN(max) || max <= 0 ? 512 * 1024 * 1024 : max;
+    const dir: string = `${this.context.cacheDir}/harbor`;
+    ensureDir(dir);
+    // One file per app, so a paused download resumes into the bytes already there.
+    const path: string = `${dir}/${safeKey(key, id)}.hap.part`;
+    const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE);
+    fs.truncateSync(file.fd, start);
+    const running: RunningDownload = { request: http.createHttp(), file, path, written: start, done: false };
+    this.downloads.set(id, running);
+    let total: number = 0;
+
+    running.request.on("headersReceive", (header: Object) => {
+      // A resume the server ignored is the whole file: start over rather than duplicate it.
+      const text: string = JSON.stringify(header).toLowerCase();
+      if (start > 0 && text.indexOf("content-range") < 0) {
+        try {
+          fs.truncateSync(running.file.fd, 0);
+        } catch (error) {
+          console.warn(`harbor: couldn't restart the download: ${errorMessage(error)}`);
+        }
+        running.written = 0;
+      }
+    });
+    running.request.on("dataReceiveProgress", (info: http.DataReceiveProgressInfo) => {
+      if (info.totalSize > 0) {
+        total = info.totalSize;
+      }
+    });
+    running.request.on("dataReceive", (chunk: ArrayBuffer) => {
+      if (running.done) {
+        return;
+      }
+      const control: number = this.native.hostControl(id);
+      if (control === 1 || control === 2) {
+        this.stopDownload(id, running, control === 2 ? 3 : 2, control === 2 ? "paused" : "cancelled");
+        return;
+      }
+      if (running.written > limit) {
+        this.stopDownload(id, running, 0, "the file is larger than the launcher accepts");
+        return;
+      }
+      try {
+        fs.writeSync(running.file.fd, chunk, { offset: running.written });
+      } catch (error) {
+        this.stopDownload(id, running, 0, `couldn't save the download (${errorMessage(error)})`);
+        return;
+      }
+      running.written += chunk.byteLength;
+      this.native.hostProgress(id, running.written, total > 0 ? total : limit);
+    });
+    running.request.on("dataEnd", () => {
+      if (running.done) {
+        return;
+      }
+      this.closeDownload(id, running);
+      this.finish(id, 1, `${running.path}\t${running.written}`);
+    });
+    running.request.requestInStream(
+      url,
+      {
+        method: http.RequestMethod.GET,
+        header: { "User-Agent": USER_AGENT, "Range": `bytes=${start}-` },
+        connectTimeout: 20000,
+        readTimeout: 60000,
+        maxLimit: limit,
+      },
+      (error: BusinessError, code: number) => {
+        if (running.done) {
+          return;
+        }
+        if (error) {
+          this.stopDownload(id, running, 0, `the download stopped (${error.message})`);
+          return;
+        }
+        if (code !== 200 && code !== 206) {
+          this.stopDownload(id, running, 0, `the release server answered HTTP ${code}`);
+        }
+      },
+    );
+  }
+
+  private stopDownload(id: number, running: RunningDownload, status: number, reason: string): void {
+    if (running.done) {
+      return;
+    }
+    running.done = true;
+    try {
+      running.request.destroy();
+    } catch (error) {
+      console.warn(`harbor: couldn't stop the download: ${errorMessage(error)}`);
+    }
+    this.closeDownload(id, running);
+    if (status === 3) {
+      this.finish(id, status, `${running.written}`);
+      return;
+    }
+    if (status === 2) {
+      try {
+        fs.unlinkSync(running.path);
+      } catch (error) {
+        console.warn(`harbor: couldn't remove the cancelled download: ${errorMessage(error)}`);
+      }
+      this.finish(id, status, `${running.written}`);
+      return;
+    }
+    try {
+      fs.unlinkSync(running.path);
+    } catch (error) {
+      console.warn(`harbor: couldn't remove the failed download: ${errorMessage(error)}`);
+    }
+    this.finish(id, 0, reason);
+  }
+
+  private closeDownload(id: number, running: RunningDownload): void {
+    if (this.downloads.get(id) === running) {
+      this.downloads.delete(id);
+    }
+    try {
+      fs.closeSync(running.file);
+    } catch (error) {
+      console.warn(`harbor: couldn't close the download: ${errorMessage(error)}`);
+    }
+  }
+
+  // ---- installing ----------------------------------------------------------------------
+
+  private stage(id: number, source: string, name: string): void {
+    if (!isPlainHapName(name)) {
+      this.finish(id, 0, "the release names a file the launcher will not write");
+      return;
+    }
+    let root: string;
+    try {
+      root = Environment.getUserDownloadDir();
+    } catch (_error) {
+      this.finish(id, 0, "Craft Launcher needs permission to write to your Download folder");
+      return;
+    }
+    const dir: string = `${root}/harbor`;
+    ensureDir(dir);
+    const destination: string = `${dir}/${name}`;
+    fs.copyFileSync(source, destination);
+    try {
+      fs.unlinkSync(source);
+    } catch (error) {
+      console.warn(`harbor: couldn't remove the cached download: ${errorMessage(error)}`);
+    }
+    this.finish(id, 1, destination);
+  }
+
+  private install(id: number, path: string, bundle: string): void {
+    console.info(`harbor: installing ${bundle} through the package manager`);
+    this.startBm({ action: 1, argument: path, rustId: id, started: false, fallbackToHda: true });
+  }
+
+  private handOffToHda(id: number, path: string, code: number, output: string): void {
+    const want: Want = {
+      bundleName: HDA_BUNDLE,
+      abilityName: HDA_INSTALLER,
+      action: "ohos.want.action.viewData",
+      uri: fileUri.getUriFromPath(path),
+      type: "openharmony.hap",
+    };
+    this.context
+      .startAbility(want)
+      .then(() => {
+        console.info("harbor: handed the package to HDAssistant to sign");
+        this.finish(id, 1, "hda");
+      })
+      .catch((error: Error) => {
+        console.info(`harbor: HDAssistant is not available (${error.message})`);
+        this.finish(id, 1, `bm\t${code}\t${output}`);
+      });
+  }
+
+  private uninstall(id: number, bundle: string): void {
+    this.startBm({ action: 2, argument: bundle, rustId: id, started: false, fallbackToHda: false });
+  }
+
+  private query(id: number, bundle: string): void {
+    const known: string = this.readLedger()[bundle] ?? "";
+    this.versionOf(bundle)
+      .then((version: string) => this.finish(id, 1, version.length > 0 ? version : known))
+      .catch((error: Error) => {
+        console.info(`harbor: couldn't ask about ${bundle}: ${error.message}`);
+        this.finish(id, 1, known);
+      });
+  }
+
+  private installed(id: number, bundles: string[]): void {
+    const known: Record<string, string> = this.readLedger();
+    const found: Record<string, string> = {};
+    const asks: Promise<void>[] = [];
+    for (let i = 0; i < bundles.length; i++) {
+      const bundle: string = bundles[i];
+      if (known[bundle] !== undefined) {
+        found[bundle] = known[bundle];
+      }
+      asks.push(
+        this.versionOf(bundle)
+          .then((version: string) => {
+            if (version.length > 0) {
+              found[bundle] = version;
+            }
+          })
+          .catch(() => {}),
+      );
+    }
+    Promise.all(asks)
+      .then(() => this.finishInstalled(id, bundles, found))
+      .catch(() => this.finishInstalled(id, bundles, found));
+  }
+
+  private finishInstalled(id: number, bundles: string[], found: Record<string, string>): void {
+    const lines: string[] = [];
+    for (let i = 0; i < bundles.length; i++) {
+      const version: string | undefined = found[bundles[i]];
+      if (version !== undefined && version.length > 0) {
+        lines.push(`${bundles[i]}\t${version}`);
+      }
+    }
+    this.finish(id, 1, lines.join("\n"));
+  }
+
+  private launch(id: number, bundle: string): void {
+    let want: Want = { bundleName: bundle, action: "ohos.want.action.home", entities: ["entity.system.home"] };
+    try {
+      want = bundleManager.getLaunchWantForBundleSync(bundle);
+    } catch (_error) {
+      console.info(`harbor: no launch want for ${bundle}, trying its home action`);
+    }
+    this.context
+      .startAbility(want)
+      .then(() => this.finish(id, 1, ""))
+      .catch((error: Error) => this.finish(id, 0, `couldn't open it (${error.message})`));
+  }
+
+  private open(id: number, path: string): void {
+    let target: string = path;
+    if (target.length === 0) {
+      try {
+        target = `${Environment.getUserDownloadDir()}/harbor`;
+      } catch (_error) {
+        this.finish(id, 0, "Craft Launcher needs permission to read your Download folder");
+        return;
+      }
+    }
+    const want: Want = {
+      action: "ohos.want.action.viewData",
+      uri: fileUri.getUriFromPath(target),
+      type: "general.directory",
+    };
+    this.context
+      .startAbility(want)
+      .then(() => this.finish(id, 1, ""))
+      .catch((error: Error) => this.finish(id, 0, `couldn't show it (${error.message})`));
+  }
+
+  // ---- package manager -----------------------------------------------------------------
+
+  private startBm(run: BmRun): void {
+    if (this.bm !== undefined) {
+      this.bmQueue.push(run);
+      return;
+    }
+    this.bm = run;
+    this.runBm();
+  }
+
+  private runBm(): void {
+    const run = this.bm;
+    if (run === undefined || run.started) {
+      return;
+    }
+    if (this.native.bmStart(run.action, run.argument) === 1) {
+      run.started = true;
+    }
+  }
+
+  private pollBm(): void {
+    const run = this.bm;
+    if (run === undefined || !run.started) {
+      return;
+    }
+    const text: string = this.native.bmPoll();
+    if (text.length === 0) {
+      return;
+    }
+    this.bm = undefined;
+    const newline: number = text.indexOf("\n");
+    const head: string = newline < 0 ? text : text.substring(0, newline);
+    const output: string = newline < 0 ? "" : text.substring(newline + 1);
+    const code: number = Number.parseInt(head.replace("done:", ""), 10);
+    const exit: number = Number.isNaN(code) ? -1 : code;
+    console.info(`harbor: bm ${run.action} exited ${exit}: ${output.substring(0, Math.min(160, output.length)).replace(/\n/g, "|")}`);
+    if (run.action === 1 && run.fallbackToHda && exit !== 0) {
+      this.handOffToHda(run.rustId, run.argument, exit, output);
+    } else {
+      this.finish(run.rustId, 1, `bm\t${exit}\t${output}`);
+    }
+    const next: BmRun | undefined = this.bmQueue.shift();
+    if (next !== undefined) {
+      this.bm = next;
+      this.runBm();
+    }
+  }
+
+  // ---- helpers -------------------------------------------------------------------------
+
+  private readLedger(): Record<string, string> {
+    try {
+      const text: string = fs.readTextSync(`${this.context.filesDir}/installed.json`);
+      return JSON.parse(text) as Record<string, string>;
+    } catch (_error) {
+      return {};
+    }
+  }
+
+  private remember(bundle: string, version: string): void {
+    if (bundle.length === 0 || version.length === 0) {
+      return;
+    }
+    const ledger: Record<string, string> = this.readLedger();
+    ledger[bundle] = version;
+    this.writeLedger(ledger);
+  }
+
+  private forget(bundle: string): void {
+    const ledger: Record<string, string> = this.readLedger();
+    if (ledger[bundle] === undefined) {
+      return;
+    }
+    const kept: Record<string, string> = {};
+    const keys: string[] = Object.keys(ledger);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i] !== bundle) {
+        kept[keys[i]] = ledger[keys[i]];
+      }
+    }
+    this.writeLedger(kept);
+  }
+
+  private writeLedger(ledger: Record<string, string>): void {
+    try {
+      const file = fs.openSync(`${this.context.filesDir}/installed.json`, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
+      fs.writeSync(file.fd, JSON.stringify(ledger));
+      fs.closeSync(file);
+    } catch (error) {
+      console.warn(`harbor: couldn't save the installed record: ${errorMessage(error)}`);
+    }
+  }
+
+  private versionOf(bundle: string): Promise<string> {
+    return bundleManager
+      .getBundleInfo(bundle, bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT)
+      .then((info: bundleManager.BundleInfo) => (info.versionName === undefined ? "" : info.versionName));
+  }
+
+  private finish(id: number, status: number, text: string): void {
+    this.native.hostResult(id, status, text);
+  }
+}
+
+function errorMessage(error: Object): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return `${error}`;
+}
+
+function isPlainHapName(name: string): boolean {
+  if (!name.endsWith(".hap") || name.length > 120) {
+    return false;
+  }
+  for (let i = 0; i < name.length; i++) {
+    const c: string = name.charAt(i);
+    const ok: boolean =
+      (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "." || c === "-" || c === "+" || c === "_";
+    if (!ok) {
+      return false;
+    }
+  }
+  return !name.startsWith(".");
+}
+
+function isLocalTestUrl(url: string): boolean {
+  return /^http:\/\/(127\.0\.0\.1|localhost|10\.0\.2\.2)(:|\/)/.test(url);
+}
+
+function ensureDir(path: string): void {
+  try {
+    if (fs.accessSync(path)) {
+      return;
+    }
+  } catch (_error) {
+    // It isn't there yet; create it below.
+  }
+  fs.mkdirSync(path, true);
+}
+
+function safeKey(key: string, fallback: number): string {
+  if (key.length === 0 || key.length > 64) {
+    return `${fallback}`;
+  }
+  for (let i = 0; i < key.length; i++) {
+    const c: string = key.charAt(i);
+    if (!((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "-" || c === "_")) {
+      return `${fallback}`;
+    }
+  }
+  return key;
+}

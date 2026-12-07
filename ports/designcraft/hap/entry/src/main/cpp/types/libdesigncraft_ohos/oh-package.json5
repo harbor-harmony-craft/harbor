@@ -1,0 +1,6 @@
+{
+  "name": "libdesigncraft_ohos.so",
+  "types": "./Index.d.ts",
+  "version": "0.1.0",
+  "description": "DesignCraft HarmonyOS native ability bridge"
+}

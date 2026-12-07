@@ -1,0 +1,40 @@
+[workspace]
+members = ["app"]
+resolver = "2"
+
+# The pinned platform crates, shared by the host and the app.
+[workspace.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow"] }
+winit = { version = "0.30.13", features = ["rwh_06"] }
+openharmony-ability = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+openharmony-ability-derive = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+napi-ohos = { version = "1.2", features = ["tokio_rt"] }
+napi-derive-ohos = "1.2"
+log = "0.4"
+serde_json = "1"
+ohos-hilog-binding = "0.2"
+
+# Every egui-family crate comes straight from the suite's unmodified fork, and only winit +
+# openharmony-ability carry local OHOS patches under `target/deps/`.
+[patch."https://github.com/harmony-contrib/openharmony-ability"]
+openharmony-ability = { path = "../../../target/deps/ability-patched/crates/ability" }
+openharmony-ability-derive = { path = "../../../target/deps/ability-patched/crates/derive" }
+
+[patch."https://github.com/storytold/winit.git"]
+winit = { path = "../../../target/deps/winit-merged" }
+
+[patch.crates-io]
+winit = { path = "../../../target/deps/winit-merged" }
+glutin = { path = "../../../target/deps/glutin-patched/glutin" }
+glutin-winit = { path = "../../../target/deps/glutin-patched/glutin-winit" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+egui_extras = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+egui_system_font_provider = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }

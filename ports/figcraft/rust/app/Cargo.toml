@@ -1,0 +1,32 @@
+[package]
+name = "figcraft-ohos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "figcraft_ohos"
+crate-type = ["cdylib"]
+
+[dependencies]
+eframe = { workspace = true }
+winit = { workspace = true }
+openharmony-ability = { workspace = true }
+openharmony-ability-derive = { workspace = true }
+napi-ohos = { workspace = true }
+napi-derive-ohos = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+ohos-hilog-binding = { workspace = true }
+eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host" }
+
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "d45308b704a4c60e3538c38294b911ba6fa514f0" }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "d45308b704a4c60e3538c38294b911ba6fa514f0" }
+craft-window = { git = "https://github.com/storytold/craft-libs", rev = "d45308b704a4c60e3538c38294b911ba6fa514f0" }
+figcraft-engine = { path = "../../../../upstream/figcraft/crates/engine" }
+figcraft-text = { path = "../../../../upstream/figcraft/crates/text" }
+figcraft-ui-egui = { path = "../../../../upstream/figcraft/crates/ui-egui" }
+
+[build-dependencies]
+napi-build-ohos = "1.2"

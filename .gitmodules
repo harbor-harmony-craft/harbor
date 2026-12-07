@@ -1,0 +1,51 @@
+[submodule "upstream/craft-launcher"]
+	path = upstream/craft-launcher
+	url = https://github.com/storytold/craft-launcher.git
+[submodule "upstream/gridcraft"]
+	path = upstream/gridcraft
+	url = https://github.com/storytold/gridcraft.git
+[submodule "upstream/wordcraft"]
+	path = upstream/wordcraft
+	url = https://github.com/storytold/wordcraft.git
+[submodule "upstream/mailcraft"]
+	path = upstream/mailcraft
+	url = https://github.com/UCS-Care-Group/mailcraft.git
+[submodule "upstream/photocraft"]
+	path = upstream/photocraft
+	url = https://github.com/storytold/photocraft.git
+[submodule "upstream/deckcraft"]
+	path = upstream/deckcraft
+	url = https://github.com/storytold/deckcraft.git
+[submodule "upstream/pdfcraft"]
+	path = upstream/pdfcraft
+	url = https://github.com/storytold/pdfcraft.git
+[submodule "upstream/vectorcraft"]
+	path = upstream/vectorcraft
+	url = https://github.com/storytold/vectorcraft.git
+[submodule "upstream/figcraft"]
+	path = upstream/figcraft
+	url = https://github.com/storytold/figcraft.git
+[submodule "upstream/designcraft"]
+	path = upstream/designcraft
+	url = https://github.com/storytold/designcraft.git
+[submodule "upstream/lightcraft"]
+	path = upstream/lightcraft
+	url = https://github.com/storytold/lightcraft.git
+[submodule "upstream/filmcraft"]
+	path = upstream/filmcraft
+	url = https://github.com/storytold/filmcraft.git
+[submodule "upstream/effectcraft"]
+	path = upstream/effectcraft
+	url = https://github.com/storytold/effectcraft.git
+[submodule "upstream/anicraft"]
+	path = upstream/anicraft
+	url = https://github.com/storytold/anicraft.git
+[submodule "upstream/texturecraft"]
+	path = upstream/texturecraft
+	url = https://github.com/storytold/texturecraft.git
+[submodule "upstream/materialcraft"]
+	path = upstream/materialcraft
+	url = https://github.com/storytold/materialcraft.git
+[submodule "upstream/cadcraft"]
+	path = upstream/cadcraft
+	url = https://github.com/storytold/cadcraft.git

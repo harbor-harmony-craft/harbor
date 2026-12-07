@@ -1,0 +1,928 @@
+diff --git a/crates/ability/Cargo.toml b/crates/ability/Cargo.toml
+index 9f15e4a..81b7a4e 100644
+--- a/crates/ability/Cargo.toml
++++ b/crates/ability/Cargo.toml
+@@ -19,9 +19,12 @@ napi-ohos = { workspace = true, features = ["napi8"] }
+ napi-derive-ohos = { workspace = true }
+ 
+ # for xcomponent native render
+-ohos-arkui-binding = { workspace = true, features = ["napi"] }
++# api-20 enables api-17's NODE_ON_AXIS (api-17 alone hits a feature-gate typo in ohos-arkui-binding 0.2.5).
++ohos-arkui-binding = { workspace = true, features = ["napi", "api-20"] }
+ ohos-xcomponent-binding = { workspace = true }
++ohos-arkui-input-binding = { version = "0.1", features = ["api-17"] }
+ ohos-ime-binding = { workspace = true }
++ohos-input-method-sys = "0.2"
+ ohos-display-binding = { workspace = true }
+ ohos-resource-manager-binding = { workspace = true }
+ 
+diff --git a/crates/ability/src/app.rs b/crates/ability/src/app.rs
+index cebae34..c1fabc0 100644
+--- a/crates/ability/src/app.rs
++++ b/crates/ability/src/app.rs
+@@ -19,9 +19,10 @@ use napi_ohos::{
+ };
+ use ohos_arkui_binding::XComponent;
+ use ohos_display_binding::default_display_scaled_density;
+-use ohos_ime_binding::IME;
+ use ohos_xcomponent_binding::RawWindow;
+ 
++use crate::input::NativeIme;
++
+ use crate::{
+     get_helper, get_main_thread_env, get_permission_request_tsfn,
+     resource::{
+@@ -265,7 +266,7 @@ pub struct OpenHarmonyApp {
+     pub(crate) inner: Arc<RwLock<OpenHarmonyAppInner>>,
+     pub(crate) event_loop: EventLoop,
+     pub(crate) back_press_interceptor: BackPressInterceptor,
+-    pub(crate) ime: Arc<RefCell<Option<IME>>>,
++    pub(crate) ime: Arc<RefCell<Option<NativeIme>>>,
+     is_keyboard_show: Arc<Mutex<bool>>,
+ }
+ 
+@@ -390,6 +391,14 @@ impl OpenHarmonyApp {
+             ime.hide_keyboard();
+         }
+     }
++    pub fn update_ime_cursor(&self, left: f64, top: f64, width: f64, height: f64) {
++        if let Some(ime) = self.ime.borrow().as_ref() {
++            ime.update_cursor(left, top, width, height);
++        }
++    }
++    pub fn set_ime_window_id(&self, window_id: i32) {
++        NativeIme::set_window_id(window_id);
++    }
+     pub fn create_waker(&self) -> OpenHarmonyWaker {
+         self.inner.read().unwrap().create_waker()
+     }
+diff --git a/crates/ability/src/input/ime.rs b/crates/ability/src/input/ime.rs
+index b0ea99c..53d0201 100644
+--- a/crates/ability/src/input/ime.rs
++++ b/crates/ability/src/input/ime.rs
+@@ -7,15 +7,17 @@ use crate::{Event, OpenHarmonyApp};
+ 
+ use super::{ImeEvent, InputEvent, TextInputEventData};
+ 
+-type ImeCallback = (
+-    ThreadsafeFunction<String, (), String, Status, false>,
+-    ThreadsafeFunction<u32, (), u32, Status, false>,
+-    ThreadsafeFunction<i32, (), i32, Status, false>,
+-    ThreadsafeFunction<i32, (), i32, Status, false>,
+-);
++pub struct ImeTsFns {
++    pub insert_text: ThreadsafeFunction<String, (), String, Status, false>,
++    pub status: ThreadsafeFunction<u32, (), u32, Status, false>,
++    pub backspace: ThreadsafeFunction<i32, (), i32, Status, false>,
++    pub delete_forward: ThreadsafeFunction<i32, (), i32, Status, false>,
++    pub enter: ThreadsafeFunction<i32, (), i32, Status, false>,
++    pub preview: ThreadsafeFunction<(String, i32, i32), (), (String, i32, i32), Status, false>,
++    pub finish_preview: ThreadsafeFunction<(), (), (), Status, false>,
++}
+ 
+-pub fn ime_ts_fn(env: &Env, app: OpenHarmonyApp) -> Result<ImeCallback> {
+-    // insert event
++pub fn ime_ts_fn(env: &Env, app: OpenHarmonyApp) -> Result<ImeTsFns> {
+     let on_insert_text_app = app.clone();
+     let insert_text_callback: Function<String, ()> =
+         env.create_function_from_closure("ime_insert_callback", move |ctx| {
+@@ -27,32 +29,24 @@ pub fn ime_ts_fn(env: &Env, app: OpenHarmonyApp) -> Result<ImeCallback> {
+             }
+             Ok(())
+         })?;
+-
+-    let insert_text_callback_tsfn = insert_text_callback
++    let insert_text = insert_text_callback
+         .build_threadsafe_function()
+         .callee_handled::<false>()
+         .build()?;
+ 
+-    // keyboard status event
+-    let on_ime_hide_app = app.clone();
+-    let on_ime_hide_callback: Function<u32, ()> =
+-        env.create_function_from_closure("ime_hide_callback", move |ctx| {
++    let on_ime_status_app = app.clone();
++    let on_ime_status_callback: Function<u32, ()> =
++        env.create_function_from_closure("ime_status_callback", move |ctx| {
+             let value = ctx.first_arg::<u32>().unwrap();
+-
+             let status = KeyboardStatus::from(value);
+-            if matches!(status, KeyboardStatus::Hide) {
+-                // Keep native IME lifecycle aligned with hide callbacks.
+-                on_ime_hide_app.hide_keyboard();
+-            }
+-            if let Some(ref mut h) = *on_ime_hide_app.event_loop.borrow_mut() {
++            if let Some(ref mut h) = *on_ime_status_app.event_loop.borrow_mut() {
+                 h(Event::Input(InputEvent::ImeEvent(
+                     ImeEvent::ImeStatusEvent(status),
+                 )))
+             }
+             Ok(())
+         })?;
+-
+-    let on_ime_hide_callback_tsfn = on_ime_hide_callback
++    let status = on_ime_status_callback
+         .build_threadsafe_function()
+         .callee_handled::<false>()
+         .build()?;
+@@ -62,14 +56,29 @@ pub fn ime_ts_fn(env: &Env, app: OpenHarmonyApp) -> Result<ImeCallback> {
+         env.create_function_from_closure("on_backspace_callback", move |ctx| {
+             let value = ctx.first_arg::<i32>().unwrap();
+             if let Some(ref mut h) = *on_backspace_app.event_loop.borrow_mut() {
++                h(Event::Input(InputEvent::ImeEvent(ImeEvent::BackspaceEvent(
++                    value,
++                ))))
++            }
++            Ok(())
++        })?;
++    let backspace = on_backspace_callback
++        .build_threadsafe_function()
++        .callee_handled::<false>()
++        .build()?;
++
++    let on_delete_forward_app = app.clone();
++    let on_delete_forward_callback: Function<i32, ()> =
++        env.create_function_from_closure("on_delete_forward_callback", move |ctx| {
++            let value = ctx.first_arg::<i32>().unwrap();
++            if let Some(ref mut h) = *on_delete_forward_app.event_loop.borrow_mut() {
+                 h(Event::Input(InputEvent::ImeEvent(
+-                    ImeEvent::BackspaceEvent(value),
++                    ImeEvent::DeleteForwardEvent(value),
+                 )))
+             }
+             Ok(())
+         })?;
+-
+-    let on_backspace_callback_tsfn = on_backspace_callback
++    let delete_forward = on_delete_forward_callback
+         .build_threadsafe_function()
+         .callee_handled::<false>()
+         .build()?;
+@@ -85,16 +94,49 @@ pub fn ime_ts_fn(env: &Env, app: OpenHarmonyApp) -> Result<ImeCallback> {
+             }
+             Ok(())
+         })?;
++    let enter = on_ime_enter_callback
++        .build_threadsafe_function()
++        .callee_handled::<false>()
++        .build()?;
++
++    let on_preview_app = app.clone();
++    let on_preview_callback: Function<(String, i32, i32), ()> =
++        env.create_function_from_closure("on_preview_callback", move |ctx| {
++            let (text, start, end) = ctx.first_arg::<(String, i32, i32)>().unwrap();
++            if let Some(ref mut h) = *on_preview_app.event_loop.borrow_mut() {
++                h(Event::Input(InputEvent::ImeEvent(
++                    ImeEvent::PreviewTextEvent { text, start, end },
++                )))
++            }
++            Ok(())
++        })?;
++    let preview = on_preview_callback
++        .build_threadsafe_function()
++        .callee_handled::<false>()
++        .build()?;
+ 
+-    let on_ime_enter_callback_tsfn = on_ime_enter_callback
++    let on_finish_preview_app = app.clone();
++    let on_finish_preview_callback: Function<(), ()> =
++        env.create_function_from_closure("on_finish_preview_callback", move |_ctx| {
++            if let Some(ref mut h) = *on_finish_preview_app.event_loop.borrow_mut() {
++                h(Event::Input(InputEvent::ImeEvent(
++                    ImeEvent::FinishPreviewEvent,
++                )))
++            }
++            Ok(())
++        })?;
++    let finish_preview = on_finish_preview_callback
+         .build_threadsafe_function()
+         .callee_handled::<false>()
+         .build()?;
+ 
+-    Ok((
+-        insert_text_callback_tsfn,
+-        on_ime_hide_callback_tsfn,
+-        on_backspace_callback_tsfn,
+-        on_ime_enter_callback_tsfn,
+-    ))
++    Ok(ImeTsFns {
++        insert_text,
++        status,
++        backspace,
++        delete_forward,
++        enter,
++        preview,
++        finish_preview,
++    })
+ }
+diff --git a/crates/ability/src/input/mod.rs b/crates/ability/src/input/mod.rs
+index 3467c7d..78d58b0 100644
+--- a/crates/ability/src/input/mod.rs
++++ b/crates/ability/src/input/mod.rs
+@@ -4,15 +4,52 @@ use ohos_ime_binding::KeyboardStatus;
+ use ohos_xcomponent_binding::{KeyEventData, MouseEventData, TouchEventData};
+ 
+ mod ime;
++mod native_ime;
+ mod text_input;
+ pub use ime::*;
++pub use native_ime::NativeIme;
+ pub use text_input::*;
+ 
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum AxisAction {
++    #[default]
++    None,
++    Begin,
++    Update,
++    End,
++    Cancel,
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum AxisTool {
++    #[default]
++    Unknown,
++    Mouse,
++    TouchPad,
++    Finger,
++    Pen,
++}
++
++/// An ArkUI axis event: mouse wheel scroll, touchpad two-finger pan, or touchpad pinch zoom.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct AxisEventData {
++    pub vertical: f64,
++    pub horizontal: f64,
++    /// Cumulative pinch scale relative to gesture start (1.0 at start; 0.0 if not a pinch).
++    pub pinch: f64,
++    pub action: AxisAction,
++    /// Input tool that produced this axis event (`Mouse` wheel vs `TouchPad` gesture).
++    pub tool: AxisTool,
++    /// True when `source_type` is Mouse (note: both mouse and touchpad report Mouse source).
++    pub from_mouse_source: bool,
++}
++
+ #[derive(Clone)]
+ pub enum InputEvent {
+     KeyEvent(KeyEventData),
+     MouseEvent(MouseEventData),
+     TouchEvent(TouchEventData),
++    AxisEvent(AxisEventData),
+     ImeEvent(ImeEvent),
+ }
+ 
+@@ -22,6 +59,7 @@ impl Debug for InputEvent {
+             InputEvent::KeyEvent(data) => write!(f, "KeyEvent: {:?}", data),
+             InputEvent::MouseEvent(data) => write!(f, "MouseEvent: {:?}", data),
+             InputEvent::TouchEvent(data) => write!(f, "TouchEvent: {:?}", data),
++            InputEvent::AxisEvent(data) => write!(f, "AxisEvent: {:?}", data),
+             InputEvent::ImeEvent(data) => write!(f, "ImeEvent: {:?}", data),
+         }
+     }
+@@ -30,7 +68,10 @@ impl Debug for InputEvent {
+ #[derive(Clone)]
+ pub enum ImeEvent {
+     TextInputEvent(TextInputEventData),
++    PreviewTextEvent { text: String, start: i32, end: i32 },
++    FinishPreviewEvent,
+     BackspaceEvent(i32),
++    DeleteForwardEvent(i32),
+     ImeStatusEvent(KeyboardStatus),
+     EnterEvent(i32),
+ }
+@@ -39,7 +80,14 @@ impl Debug for ImeEvent {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+         match self {
+             ImeEvent::TextInputEvent(data) => write!(f, "TextInputEvent: {:?}", data),
++            ImeEvent::PreviewTextEvent { text, start, end } => {
++                write!(f, "PreviewTextEvent: {:?} ({start}..{end})", text)
++            }
++            ImeEvent::FinishPreviewEvent => write!(f, "FinishPreviewEvent"),
+             ImeEvent::BackspaceEvent(len) => write!(f, "BackspaceEvent: delete length is {}", len),
++            ImeEvent::DeleteForwardEvent(len) => {
++                write!(f, "DeleteForwardEvent: delete length is {}", len)
++            }
+             ImeEvent::ImeStatusEvent(status) => write!(f, "ImeStatusEvent: {:?}", status),
+             ImeEvent::EnterEvent(key) => write!(f, "EnterEvent: {:?}", key),
+         }
+diff --git a/target/tmp/ability-mod/crates/ability/src/input/native_ime.rs b/crates/ability/src/input/native_ime.rs
+new file mode 100644
+index 0000000..fbf3a70
+--- /dev/null
++++ b/crates/ability/src/input/native_ime.rs
+@@ -0,0 +1,418 @@
++use std::cell::{Cell, RefCell};
++use std::ptr::{self, NonNull};
++use std::rc::Rc;
++use std::sync::{LazyLock, Mutex, RwLock};
++
++use ohos_ime_binding::KeyboardStatus;
++use ohos_input_method_sys::{
++    InputMethod_AttachOptions, InputMethod_CursorInfo, InputMethod_Direction,
++    InputMethod_EnterKeyType, InputMethod_ExtendAction, InputMethod_InputMethodProxy,
++    InputMethod_KeyboardStatus, InputMethod_PrivateCommand, InputMethod_TextConfig,
++    InputMethod_TextEditorProxy, OH_AttachOptions_Create, OH_AttachOptions_Destroy,
++    OH_CursorInfo_Create, OH_CursorInfo_Destroy, OH_CursorInfo_SetRect,
++    OH_InputMethodController_Attach, OH_InputMethodController_Detach,
++    OH_InputMethodProxy_HideKeyboard, OH_InputMethodProxy_NotifyCursorUpdate,
++    OH_InputMethodProxy_ShowKeyboard, OH_TextConfig_GetCursorInfo,
++    OH_TextConfig_SetPreviewTextSupport, OH_TextConfig_SetWindowId, OH_TextEditorProxy_Create,
++    OH_TextEditorProxy_Destroy, OH_TextEditorProxy_SetDeleteBackwardFunc,
++    OH_TextEditorProxy_SetDeleteForwardFunc, OH_TextEditorProxy_SetFinishTextPreviewFunc,
++    OH_TextEditorProxy_SetGetLeftTextOfCursorFunc, OH_TextEditorProxy_SetGetRightTextOfCursorFunc,
++    OH_TextEditorProxy_SetGetTextConfigFunc, OH_TextEditorProxy_SetGetTextIndexAtCursorFunc,
++    OH_TextEditorProxy_SetHandleExtendActionFunc, OH_TextEditorProxy_SetHandleSetSelectionFunc,
++    OH_TextEditorProxy_SetInsertTextFunc, OH_TextEditorProxy_SetMoveCursorFunc,
++    OH_TextEditorProxy_SetReceivePrivateCommandFunc, OH_TextEditorProxy_SetSendEnterKeyFunc,
++    OH_TextEditorProxy_SetSendKeyboardStatusFunc, OH_TextEditorProxy_SetSetPreviewTextFunc,
++};
++
++#[derive(Default)]
++struct Callbacks {
++    insert_text: Option<Box<dyn Fn(String) + Send + Sync>>,
++    delete_backward: Option<Box<dyn Fn(i32) + Send + Sync>>,
++    delete_forward: Option<Box<dyn Fn(i32) + Send + Sync>>,
++    send_enter_key: Option<Box<dyn Fn(i32) + Send + Sync>>,
++    send_keyboard_status: Option<Box<dyn Fn(KeyboardStatus) + Send + Sync>>,
++    set_preview_text: Option<Box<dyn Fn(String, i32, i32) + Send + Sync>>,
++    finish_text_preview: Option<Box<dyn Fn() + Send + Sync>>,
++}
++
++static CALLBACKS: LazyLock<RwLock<Callbacks>> = LazyLock::new(|| RwLock::new(Callbacks::default()));
++
++#[derive(Clone, Copy, Default)]
++struct ImeConfigState {
++    cursor: Option<(f64, f64, f64, f64)>,
++    window_id: Option<i32>,
++}
++
++static CONFIG_STATE: LazyLock<Mutex<ImeConfigState>> =
++    LazyLock::new(|| Mutex::new(ImeConfigState::default()));
++
++fn decode_utf16_ptr(ptr: *const u16, len: usize) -> String {
++    if ptr.is_null() || len == 0 {
++        return String::new();
++    }
++    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
++    String::from_utf16_lossy(slice)
++}
++
++unsafe extern "C" fn cb_get_text_config(
++    _editor: *mut InputMethod_TextEditorProxy,
++    config: *mut InputMethod_TextConfig,
++) {
++    if config.is_null() {
++        return;
++    }
++    let _ = OH_TextConfig_SetPreviewTextSupport(config, true);
++    if let Ok(state) = CONFIG_STATE.lock() {
++        if let Some(window_id) = state.window_id {
++            let _ = OH_TextConfig_SetWindowId(config, window_id);
++        }
++        if let Some((left, top, width, height)) = state.cursor {
++            let mut cursor_info: *mut InputMethod_CursorInfo = ptr::null_mut();
++            if OH_TextConfig_GetCursorInfo(config, &mut cursor_info) == 0 && !cursor_info.is_null()
++            {
++                let _ = OH_CursorInfo_SetRect(cursor_info, left, top, width, height);
++            }
++        }
++    }
++}
++
++unsafe extern "C" fn cb_insert_text(
++    _editor: *mut InputMethod_TextEditorProxy,
++    text: *const u16,
++    len: usize,
++) {
++    if let Ok(guard) = CALLBACKS.read() {
++        if let Some(f) = &guard.insert_text {
++            f(decode_utf16_ptr(text, len));
++        }
++    }
++}
++
++unsafe extern "C" fn cb_delete_backward(_editor: *mut InputMethod_TextEditorProxy, len: i32) {
++    if let Ok(guard) = CALLBACKS.read() {
++        if let Some(f) = &guard.delete_backward {
++            f(len);
++        }
++    }
++}
++
++unsafe extern "C" fn cb_delete_forward(_editor: *mut InputMethod_TextEditorProxy, len: i32) {
++    if let Ok(guard) = CALLBACKS.read() {
++        if let Some(f) = &guard.delete_forward {
++            f(len);
++        }
++    }
++}
++
++unsafe extern "C" fn cb_send_keyboard_status(
++    _editor: *mut InputMethod_TextEditorProxy,
++    status: InputMethod_KeyboardStatus,
++) {
++    if let Ok(guard) = CALLBACKS.read() {
++        if let Some(f) = &guard.send_keyboard_status {
++            f(KeyboardStatus::from(status));
++        }
++    }
++}
++
++unsafe extern "C" fn cb_send_enter_key(
++    _editor: *mut InputMethod_TextEditorProxy,
++    enter_key: InputMethod_EnterKeyType,
++) {
++    if let Ok(guard) = CALLBACKS.read() {
++        if let Some(f) = &guard.send_enter_key {
++            f(enter_key as i32);
++        }
++    }
++}
++
++unsafe extern "C" fn cb_move_cursor(
++    _editor: *mut InputMethod_TextEditorProxy,
++    _direction: InputMethod_Direction,
++) {
++}
++
++unsafe extern "C" fn cb_handle_set_selection(
++    _editor: *mut InputMethod_TextEditorProxy,
++    _start: i32,
++    _end: i32,
++) {
++}
++
++unsafe extern "C" fn cb_handle_extend_action(
++    _editor: *mut InputMethod_TextEditorProxy,
++    _action: InputMethod_ExtendAction,
++) {
++}
++
++unsafe extern "C" fn cb_get_left_text(
++    _editor: *mut InputMethod_TextEditorProxy,
++    _number: i32,
++    _text: *mut u16,
++    len: *mut usize,
++) {
++    if !len.is_null() {
++        *len = 0;
++    }
++}
++
++unsafe extern "C" fn cb_get_right_text(
++    _editor: *mut InputMethod_TextEditorProxy,
++    _number: i32,
++    _text: *mut u16,
++    len: *mut usize,
++) {
++    if !len.is_null() {
++        *len = 0;
++    }
++}
++
++unsafe extern "C" fn cb_get_text_index(_editor: *mut InputMethod_TextEditorProxy) -> i32 {
++    0
++}
++
++unsafe extern "C" fn cb_receive_private_command(
++    _editor: *mut InputMethod_TextEditorProxy,
++    _command: *mut *mut InputMethod_PrivateCommand,
++    _len: usize,
++) -> i32 {
++    0
++}
++
++unsafe extern "C" fn cb_set_preview_text(
++    _editor: *mut InputMethod_TextEditorProxy,
++    text: *const u16,
++    len: usize,
++    start: i32,
++    end: i32,
++) -> i32 {
++    if let Ok(guard) = CALLBACKS.read() {
++        if let Some(f) = &guard.set_preview_text {
++            f(decode_utf16_ptr(text, len), start, end);
++        }
++    }
++    0
++}
++
++unsafe extern "C" fn cb_finish_text_preview(_editor: *mut InputMethod_TextEditorProxy) {
++    if let Ok(guard) = CALLBACKS.read() {
++        if let Some(f) = &guard.finish_text_preview {
++            f();
++        }
++    }
++}
++
++struct EditorHandle(*mut InputMethod_TextEditorProxy);
++
++impl EditorHandle {
++    fn new() -> Option<Self> {
++        unsafe {
++            let raw = OH_TextEditorProxy_Create();
++            if raw.is_null() {
++                return None;
++            }
++            let _ = OH_TextEditorProxy_SetGetTextConfigFunc(raw, Some(cb_get_text_config));
++            let _ = OH_TextEditorProxy_SetInsertTextFunc(raw, Some(cb_insert_text));
++            let _ = OH_TextEditorProxy_SetDeleteBackwardFunc(raw, Some(cb_delete_backward));
++            let _ = OH_TextEditorProxy_SetDeleteForwardFunc(raw, Some(cb_delete_forward));
++            let _ =
++                OH_TextEditorProxy_SetSendKeyboardStatusFunc(raw, Some(cb_send_keyboard_status));
++            let _ = OH_TextEditorProxy_SetSendEnterKeyFunc(raw, Some(cb_send_enter_key));
++            let _ = OH_TextEditorProxy_SetMoveCursorFunc(raw, Some(cb_move_cursor));
++            let _ =
++                OH_TextEditorProxy_SetHandleSetSelectionFunc(raw, Some(cb_handle_set_selection));
++            let _ =
++                OH_TextEditorProxy_SetHandleExtendActionFunc(raw, Some(cb_handle_extend_action));
++            let _ =
++                OH_TextEditorProxy_SetGetLeftTextOfCursorFunc(raw, Some(cb_get_left_text));
++            let _ =
++                OH_TextEditorProxy_SetGetRightTextOfCursorFunc(raw, Some(cb_get_right_text));
++            let _ =
++                OH_TextEditorProxy_SetGetTextIndexAtCursorFunc(raw, Some(cb_get_text_index));
++            let _ = OH_TextEditorProxy_SetReceivePrivateCommandFunc(
++                raw,
++                Some(cb_receive_private_command),
++            );
++            let _ = OH_TextEditorProxy_SetSetPreviewTextFunc(raw, Some(cb_set_preview_text));
++            let _ =
++                OH_TextEditorProxy_SetFinishTextPreviewFunc(raw, Some(cb_finish_text_preview));
++            Some(Self(raw))
++        }
++    }
++}
++
++impl Drop for EditorHandle {
++    fn drop(&mut self) {
++        if !self.0.is_null() {
++            unsafe {
++                OH_TextEditorProxy_Destroy(self.0);
++            }
++        }
++    }
++}
++
++/// Direct OpenHarmony InputMethod controller supporting cursor rect updates (`NotifyCursorUpdate`),
++/// window ID binding, and inline preedit preview text.
++#[derive(Clone)]
++pub struct NativeIme {
++    proxy: Rc<RefCell<Option<NonNull<InputMethod_InputMethodProxy>>>>,
++    editor: Rc<RefCell<Option<EditorHandle>>>,
++    last_cursor: Rc<Cell<Option<(f64, f64, f64, f64)>>>,
++}
++
++unsafe impl Send for NativeIme {}
++unsafe impl Sync for NativeIme {}
++
++impl NativeIme {
++    pub fn new() -> Self {
++        Self {
++            proxy: Rc::new(RefCell::new(None)),
++            editor: Rc::new(RefCell::new(None)),
++            last_cursor: Rc::new(Cell::new(None)),
++        }
++    }
++
++    pub fn on_insert_text(&self, f: impl Fn(String) + Send + Sync + 'static) {
++        if let Ok(mut guard) = CALLBACKS.write() {
++            guard.insert_text = Some(Box::new(f));
++        }
++    }
++
++    pub fn on_backspace(&self, f: impl Fn(i32) + Send + Sync + 'static) {
++        if let Ok(mut guard) = CALLBACKS.write() {
++            guard.delete_backward = Some(Box::new(f));
++        }
++    }
++
++    pub fn on_delete_forward(&self, f: impl Fn(i32) + Send + Sync + 'static) {
++        if let Ok(mut guard) = CALLBACKS.write() {
++            guard.delete_forward = Some(Box::new(f));
++        }
++    }
++
++    pub fn on_enter(&self, f: impl Fn(i32) + Send + Sync + 'static) {
++        if let Ok(mut guard) = CALLBACKS.write() {
++            guard.send_enter_key = Some(Box::new(f));
++        }
++    }
++
++    pub fn on_status_change(&self, f: impl Fn(KeyboardStatus) + Send + Sync + 'static) {
++        if let Ok(mut guard) = CALLBACKS.write() {
++            guard.send_keyboard_status = Some(Box::new(f));
++        }
++    }
++
++    pub fn on_preview(&self, f: impl Fn(String, i32, i32) + Send + Sync + 'static) {
++        if let Ok(mut guard) = CALLBACKS.write() {
++            guard.set_preview_text = Some(Box::new(f));
++        }
++    }
++
++    pub fn on_finish_preview(&self, f: impl Fn() + Send + Sync + 'static) {
++        if let Ok(mut guard) = CALLBACKS.write() {
++            guard.finish_text_preview = Some(Box::new(f));
++        }
++    }
++
++    pub fn set_window_id(window_id: i32) {
++        if let Ok(mut state) = CONFIG_STATE.lock() {
++            state.window_id = Some(window_id);
++        }
++    }
++
++    pub fn attach(&self) {
++        if self.proxy.borrow().is_some() {
++            return;
++        }
++        let Some(editor) = EditorHandle::new() else {
++            return;
++        };
++        unsafe {
++            let options: *mut InputMethod_AttachOptions = OH_AttachOptions_Create(true);
++            if options.is_null() {
++                return;
++            }
++            let mut raw_proxy: *mut InputMethod_InputMethodProxy = ptr::null_mut();
++            let ret = OH_InputMethodController_Attach(editor.0, options, &mut raw_proxy);
++            OH_AttachOptions_Destroy(options);
++            if ret == 0 {
++                if let Some(proxy) = NonNull::new(raw_proxy) {
++                    *self.editor.borrow_mut() = Some(editor);
++                    *self.proxy.borrow_mut() = Some(proxy);
++                    if let Some((l, t, w, h)) = self.last_cursor.get() {
++                        Self::notify_cursor_on_proxy(proxy, l, t, w, h);
++                    }
++                }
++            }
++        }
++    }
++
++    pub fn show_keyboard(&self) {
++        self.attach();
++        if let Some(proxy) = *self.proxy.borrow() {
++            unsafe {
++                let _ = OH_InputMethodProxy_ShowKeyboard(proxy.as_ptr());
++            }
++            if let Some((l, t, w, h)) = self.last_cursor.get() {
++                Self::notify_cursor_on_proxy(proxy, l, t, w, h);
++            }
++        }
++    }
++
++    pub fn hide_keyboard(&self) {
++        if let Some(proxy) = *self.proxy.borrow() {
++            unsafe {
++                let _ = OH_InputMethodProxy_HideKeyboard(proxy.as_ptr());
++            }
++        }
++        self.detach();
++    }
++
++    pub fn detach(&self) {
++        let proxy = self.proxy.borrow_mut().take();
++        if let Some(proxy) = proxy {
++            unsafe {
++                let _ = OH_InputMethodController_Detach(proxy.as_ptr());
++            }
++        }
++        self.editor.borrow_mut().take();
++    }
++
++    pub fn update_cursor(&self, left: f64, top: f64, width: f64, height: f64) {
++        let rect = (left, top, width.max(1.0), height.max(1.0));
++        if self.last_cursor.get() == Some(rect) {
++            return;
++        }
++        self.last_cursor.set(Some(rect));
++        if let Ok(mut state) = CONFIG_STATE.lock() {
++            state.cursor = Some(rect);
++        }
++        if let Some(proxy) = *self.proxy.borrow() {
++            Self::notify_cursor_on_proxy(proxy, rect.0, rect.1, rect.2, rect.3);
++        }
++    }
++
++    fn notify_cursor_on_proxy(
++        proxy: NonNull<InputMethod_InputMethodProxy>,
++        left: f64,
++        top: f64,
++        width: f64,
++        height: f64,
++    ) {
++        unsafe {
++            let info = OH_CursorInfo_Create(left, top, width, height);
++            if !info.is_null() {
++                let _ = OH_InputMethodProxy_NotifyCursorUpdate(proxy.as_ptr(), info);
++                OH_CursorInfo_Destroy(info);
++            }
++        }
++    }
++}
++
++impl Drop for NativeIme {
++    fn drop(&mut self) {
++        if Rc::strong_count(&self.proxy) == 1 {
++            self.detach();
++        }
++    }
++}
+diff --git a/crates/ability/src/render/xcomponent.rs b/crates/ability/src/render/xcomponent.rs
+index 904be96..eba3795 100644
+--- a/crates/ability/src/render/xcomponent.rs
++++ b/crates/ability/src/render/xcomponent.rs
+@@ -1,7 +1,10 @@
+ use napi_ohos::threadsafe_function::ThreadsafeFunctionCallMode::NonBlocking;
+ use napi_ohos::{bindgen_prelude::ObjectRef, Env, Error, Result};
++use ohos_arkui_binding::component::attribute::{ArkUICommonAttribute as _, ArkUIEvent as _};
++use ohos_arkui_binding::component::built_in_component::Stack;
+ use ohos_arkui_binding::{ArkUIHandle, RootNode, XComponent};
+-use ohos_ime_binding::IME;
++
++use crate::input::NativeIme;
+ 
+ use crate::{
+     create_permission_request_tsfn, input, set_helper, set_main_thread_env, Event, InputEvent,
+@@ -22,8 +25,16 @@ pub fn render(
+     let _ = create_permission_request_tsfn(env);
+ 
+     let mut root = RootNode::new(slot);
+-    let xcomponent_native =
++    let mut xcomponent_native =
+         XComponent::new().map_err(|e| Error::from_reason(e.reason.to_string()))?;
++    // ArkUI dispatches a key to the focused component only; a surface XComponent is not focusable
++    // by default, so without this its key callback never fires.
++    xcomponent_native
++        .set_focusable(true)
++        .map_err(|e| Error::from_reason(e.reason.to_string()))?;
++    xcomponent_native
++        .set_focus_on_touch(true)
++        .map_err(|e| Error::from_reason(e.reason.to_string()))?;
+ 
+     {
+         let mut inner = app.inner.write().unwrap();
+@@ -38,12 +49,7 @@ pub fn render(
+     let insert_text_app = app.clone();
+     let redraw_app = app.clone();
+ 
+-    let (
+-        insert_text_callback_tsfn,
+-        on_ime_hide_callback_tsfn,
+-        on_backspace_callback_tsfn,
+-        on_ime_enter_callback_tsfn,
+-    ) = input::ime_ts_fn(env, app.clone())?;
++    let ime_ts = std::sync::Arc::new(input::ime_ts_fn(env, app.clone())?);
+ 
+     xcomponent.on_surface_created(move |xc_raw, win| {
+         {
+@@ -59,25 +65,38 @@ pub fn render(
+         {
+             let raw_window = xc.native_window();
+             on_surface_created_app.inner.write().unwrap().raw_window = raw_window;
+-            // We need to create IME instance when app is foucsed
+-            let ime = IME::new(Default::default());
+-
++            let ime = NativeIme::new();
+             *on_surface_created_app.ime.borrow_mut() = Some(ime);
+         }
+ 
+         if let Some(b_ime) = insert_text_app.ime.borrow().as_ref() {
+-            // // run in other thread
+-            b_ime.insert_text(|s| {
+-                insert_text_callback_tsfn.call(s, NonBlocking);
++            let ts = ime_ts.clone();
++            b_ime.on_insert_text(move |s| {
++                ts.insert_text.call(s, NonBlocking);
++            });
++            let ts = ime_ts.clone();
++            b_ime.on_status_change(move |s| {
++                ts.status.call(s.into(), NonBlocking);
+             });
+-            b_ime.on_status_change(|s| {
+-                on_ime_hide_callback_tsfn.call(s.into(), NonBlocking);
++            let ts = ime_ts.clone();
++            b_ime.on_backspace(move |len| {
++                ts.backspace.call(len, NonBlocking);
+             });
+-            b_ime.on_backspace(|len| {
+-                on_backspace_callback_tsfn.call(len, NonBlocking);
++            let ts = ime_ts.clone();
++            b_ime.on_delete_forward(move |len| {
++                ts.delete_forward.call(len, NonBlocking);
+             });
+-            b_ime.on_enter(|key| {
+-                on_ime_enter_callback_tsfn.call(key as i32, NonBlocking);
++            let ts = ime_ts.clone();
++            b_ime.on_enter(move |key| {
++                ts.enter.call(key, NonBlocking);
++            });
++            let ts = ime_ts.clone();
++            b_ime.on_preview(move |text, start, end| {
++                ts.preview.call((text, start, end), NonBlocking);
++            });
++            let ts = ime_ts.clone();
++            b_ime.on_finish_preview(move || {
++                ts.finish_preview.call((), NonBlocking);
+             });
+         }
+ 
+@@ -130,7 +149,31 @@ pub fn render(
+     });
+ 
+     let on_touch_event_app = app.clone();
+-    xcomponent.on_touch_event(move |_, _, data| {
++    xcomponent.on_touch_event(move |xc, _, data| {
++        // HarmonyOS PC dispatches mouse/trackpad clicks to BOTH `on_mouse_event` and
++        // `on_touch_event` (with source type MOUSE=1 or TOUCHPAD=3). Forwarding mouse-origin
++        // touch events causes egui-winit to emit a second primary PointerButton press per click,
++        // which immediately toggles click-opened popups/menus closed after 1 frame.
++        extern "C" {
++            fn OH_NativeXComponent_GetTouchEventSourceType(
++                component: *mut core::ffi::c_void,
++                point_id: i32,
++                source_type: *mut u32,
++            ) -> i32;
++        }
++        let mut source_type: u32 = 0;
++        let ret = unsafe {
++            OH_NativeXComponent_GetTouchEventSourceType(
++                xc.0.cast(),
++                data.id,
++                &mut source_type,
++            )
++        };
++        const SOURCE_MOUSE: u32 = 1;
++        const SOURCE_TOUCHPAD: u32 = 3;
++        if ret == 0 && (source_type == SOURCE_MOUSE || source_type == SOURCE_TOUCHPAD) {
++            return Ok(());
++        }
+         if let Some(ref mut h) = *on_touch_event_app.event_loop.borrow_mut() {
+             h(Event::Input(InputEvent::TouchEvent(data)))
+         }
+@@ -154,9 +197,62 @@ pub fn render(
+     })?;
+     xcomponent.register_mouse_event_callback()?;
+ 
++    let on_axis_app = app.clone();
++    xcomponent_native.on_axis(move |node_event| {
++        let Some(event) = node_event.input_event() else {
++            return;
++        };
++        use ohos_arkui_input_binding::{UIAxisEventAction, UIInputSourceType, UIInputToolType};
++        let action = match event.axis_action() {
++            UIAxisEventAction::None => crate::AxisAction::None,
++            UIAxisEventAction::Begin => crate::AxisAction::Begin,
++            UIAxisEventAction::Update => crate::AxisAction::Update,
++            UIAxisEventAction::End => crate::AxisAction::End,
++            UIAxisEventAction::Cancel => crate::AxisAction::Cancel,
++        };
++        let tool = match event.tool_type {
++            UIInputToolType::Mouse => crate::AxisTool::Mouse,
++            UIInputToolType::Touchpad => crate::AxisTool::TouchPad,
++            UIInputToolType::Finger => crate::AxisTool::Finger,
++            UIInputToolType::Pen => crate::AxisTool::Pen,
++            _ => crate::AxisTool::Unknown,
++        };
++        let data = crate::AxisEventData {
++            vertical: event.axis_vertical_value(),
++            horizontal: event.axis_horizontal_value(),
++            pinch: event.axis_pinch_scale_value(),
++            action,
++            tool,
++            from_mouse_source: event.source_type == UIInputSourceType::Mouse,
++        };
++        if let Some(ref mut h) = *on_axis_app.event_loop.borrow_mut() {
++            h(Event::Input(InputEvent::AxisEvent(data)));
++        }
++    });
++
+     xcomponent.register_callback()?;
+ 
+-    root.mount(xcomponent_native)
++    // Mount XComponent as a child of a full-size Stack rather than directly on RootNode:
++    // ohos-arkui-binding's `add_child` installs the wrapper `UserDataBox` needed by its
++    // `node_event_receiver` (whereas `RootNode::mount` does not), so `on_axis` fires reliably.
++    xcomponent_native
++        .percent_width(1.0)
++        .map_err(|e| Error::from_reason(e.reason.to_string()))?;
++    xcomponent_native
++        .percent_height(1.0)
++        .map_err(|e| Error::from_reason(e.reason.to_string()))?;
++    let mut container =
++        Stack::new().map_err(|e| Error::from_reason(e.reason.to_string()))?;
++    container
++        .percent_width(1.0)
++        .map_err(|e| Error::from_reason(e.reason.to_string()))?;
++    container
++        .percent_height(1.0)
++        .map_err(|e| Error::from_reason(e.reason.to_string()))?;
++    container
++        .add_child(xcomponent_native)
++        .map_err(|e| Error::from_reason(e.reason.to_string()))?;
++    root.mount(container)
+         .map_err(|e| Error::from_reason(e.reason.to_string()))?;
+ 
+     Ok(root)

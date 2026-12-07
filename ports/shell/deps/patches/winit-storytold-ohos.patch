@@ -1,0 +1,313 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 72be2b0..1615654 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -58,6 +58,8 @@ rustdoc-args = ["--cfg", "docsrs"]
+ # Features are documented in either `lib.rs` or under `winit::platform`.
+ [features]
+ default = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"]
++# Omit `WindowEvent::ImeResetCompleted` so standard crates.io `egui-winit` 0.37 compiles cleanly.
++no-ime-reset-completed = []
+ x11 = ["x11-dl", "bytemuck", "percent-encoding", "xkbcommon-dl/x11", "x11rb"]
+ wayland = [
+     "wayland-client",
+@@ -114,6 +116,10 @@ softbuffer = { version = "0.4.0", default-features = false, features = [
+     "wayland-dlopen",
+ ] }
+ 
++[target.'cfg(target_env = "ohos")'.dependencies]
++openharmony-ability = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
++openharmony-ability-derive = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
++
+ [target.'cfg(target_os = "android")'.dependencies]
+ android-activity = "0.6.0"
+ ndk = { version = "0.9.0", default-features = false }
+diff --git a/build.rs b/build.rs
+index 6a4528b..e376b97 100644
+--- a/build.rs
++++ b/build.rs
+@@ -7,13 +7,14 @@ fn main() {
+     // Setup cfg aliases.
+     cfg_aliases! {
+         // Systems.
++        ohos_platform: { target_env = "ohos" },
+         android_platform: { target_os = "android" },
+         web_platform: { all(target_family = "wasm", target_os = "unknown") },
+         macos_platform: { target_os = "macos" },
+         ios_platform: { target_os = "ios" },
+         windows_platform: { target_os = "windows" },
+         apple: { any(target_os = "ios", target_os = "macos") },
+-        free_unix: { all(unix, not(apple), not(android_platform), not(target_os = "emscripten")) },
++        free_unix: { all(unix, not(apple), not(android_platform), not(target_os = "emscripten"), not(ohos_platform)) },
+         redox: { target_os = "redox" },
+ 
+         // Native displays.
+diff --git a/src/keyboard.rs b/src/keyboard.rs
+index 7b406f0..ab0aa10 100644
+--- a/src/keyboard.rs
++++ b/src/keyboard.rs
+@@ -97,11 +97,13 @@ pub enum NativeKeyCode {
+     Windows(u16),
+     /// An XKB "keycode".
+     Xkb(u32),
++    /// An OpenHarmony keycode (the multimodal input kit's `KeyCode`).
++    Ohos(u32),
+ }
+ 
+ impl std::fmt::Debug for NativeKeyCode {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        use NativeKeyCode::{Android, MacOS, Unidentified, Windows, Xkb};
++        use NativeKeyCode::{Android, MacOS, Ohos, Unidentified, Windows, Xkb};
+         let mut debug_tuple;
+         match self {
+             Unidentified => {
+@@ -123,6 +125,10 @@ impl std::fmt::Debug for NativeKeyCode {
+                 debug_tuple = f.debug_tuple("Xkb");
+                 debug_tuple.field(&format_args!("0x{code:04X}"));
+             },
++            Ohos(code) => {
++                debug_tuple = f.debug_tuple("Ohos");
++                debug_tuple.field(&format_args!("0x{code:04X}"));
++            },
+         }
+         debug_tuple.finish()
+     }
+@@ -153,11 +159,13 @@ pub enum NativeKey {
+     Xkb(u32),
+     /// A "key value string".
+     Web(SmolStr),
++    /// An OpenHarmony keycode (the multimodal input kit's `KeyCode`).
++    Ohos(u32),
+ }
+ 
+ impl std::fmt::Debug for NativeKey {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        use NativeKey::{Android, MacOS, Unidentified, Web, Windows, Xkb};
++        use NativeKey::{Android, MacOS, Ohos, Unidentified, Web, Windows, Xkb};
+         let mut debug_tuple;
+         match self {
+             Unidentified => {
+@@ -183,6 +191,10 @@ impl std::fmt::Debug for NativeKey {
+                 debug_tuple = f.debug_tuple("Web");
+                 debug_tuple.field(code);
+             },
++            Ohos(code) => {
++                debug_tuple = f.debug_tuple("Ohos");
++                debug_tuple.field(&format_args!("0x{code:04X}"));
++            },
+         }
+         debug_tuple.finish()
+     }
+@@ -197,6 +209,7 @@ impl From<NativeKeyCode> for NativeKey {
+             NativeKeyCode::MacOS(x) => NativeKey::MacOS(x),
+             NativeKeyCode::Windows(x) => NativeKey::Windows(x),
+             NativeKeyCode::Xkb(x) => NativeKey::Xkb(x),
++            NativeKeyCode::Ohos(x) => NativeKey::Ohos(x),
+         }
+     }
+ }
+diff --git a/src/platform/mod.rs b/src/platform/mod.rs
+index 670016d..68138c0 100644
+--- a/src/platform/mod.rs
++++ b/src/platform/mod.rs
+@@ -11,22 +11,63 @@ pub mod macos;
+ #[cfg(any(orbital_platform, docsrs))]
+ pub mod orbital;
+-#[cfg(any(x11_platform, wayland_platform, docsrs))]
++#[cfg(any(x11_platform, wayland_platform, ohos_platform, docsrs))]
+ pub mod startup_notify;
+ #[cfg(any(wayland_platform, docsrs))]
+ pub mod wayland;
+ #[cfg(any(web_platform, docsrs))]
+ pub mod web;
+ #[cfg(any(windows_platform, docsrs))]
+ pub mod windows;
+ #[cfg(any(x11_platform, docsrs))]
+ pub mod x11;
++#[cfg(all(ohos_platform, feature = "x11"))]
++pub mod x11 {
++    use crate::window::WindowAttributes;
++
++    #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
++    pub enum WindowType {
++        Desktop,
++        Dock,
++        Toolbar,
++        Menu,
++        Utility,
++        Splash,
++        Dialog,
++        DropdownMenu,
++        PopupMenu,
++        Tooltip,
++        Notification,
++        Combo,
++        Dnd,
++        Normal,
++    }
++
++    pub trait WindowAttributesExtX11 {
++        fn with_x11_window_type(self, xwindow_type: Vec<WindowType>) -> Self;
++        fn with_override_redirect(self, override_redirect: bool) -> Self;
++    }
++
++    impl WindowAttributesExtX11 for WindowAttributes {
++        #[inline]
++        fn with_x11_window_type(self, _xwindow_type: Vec<WindowType>) -> Self {
++            self
++        }
++        #[inline]
++        fn with_override_redirect(self, _override_redirect: bool) -> Self {
++            self
++        }
++    }
++}
++#[cfg(any(ohos_platform, docsrs))]
++pub mod ohos;
+ 
+ #[cfg(any(
+     windows_platform,
+     macos_platform,
+     android_platform,
+     x11_platform,
+     wayland_platform,
++    ohos_platform,
+     docsrs,
+ ))]
+ pub mod run_on_demand;
+@@ -37,6 +78,7 @@ pub mod run_on_demand;
+     android_platform,
+     x11_platform,
+     wayland_platform,
++    ohos_platform,
+     docsrs,
+ ))]
+ pub mod pump_events;
+@@ -51,7 +93,7 @@ pub mod pump_events;
+ ))]
+ pub mod modifier_supplement;
+ 
+-#[cfg(any(x11_platform, wayland_platform, docsrs))]
++#[cfg(any(x11_platform, wayland_platform, ohos_platform, docsrs))]
+ pub mod latin_layout;
+ 
+ #[cfg(any(windows_platform, macos_platform, x11_platform, wayland_platform, docsrs))]
+diff --git a/src/platform/latin_layout.rs b/src/platform/latin_layout.rs
+index 1111111..2222222 100644
+--- a/src/platform/latin_layout.rs
++++ b/src/platform/latin_layout.rs
+@@ -34,5 +34,18 @@ impl KeyEventExtLatinLayout for KeyEvent {
+     #[inline]
+     fn is_latin_layout(&self) -> bool {
+         self.platform_specific.is_latin_layout
+     }
+ }
++
++#[cfg(ohos_platform)]
++impl KeyEventExtLatinLayout for KeyEvent {
++    #[inline]
++    fn latin_key(&self) -> Option<Key> {
++        None
++    }
++
++    #[inline]
++    fn is_latin_layout(&self) -> bool {
++        true
++    }
++}
+diff --git a/src/platform/startup_notify.rs b/src/platform/startup_notify.rs
+index 1111111..2222222 100644
+--- a/src/platform/startup_notify.rs
++++ b/src/platform/startup_notify.rs
+@@ -55,6 +55,7 @@ pub trait WindowAttributesExtStartupNotify {
+     fn with_activation_token(self, token: ActivationToken) -> Self;
+ }
+ 
++#[cfg(not(ohos_platform))]
+ impl EventLoopExtStartupNotify for ActiveEventLoop {
+     fn read_token_from_env(&self) -> Option<ActivationToken> {
+         match self.p {
+@@ -68,12 +69,28 @@ impl EventLoopExtStartupNotify for ActiveEventLoop {
+     }
+ }
+ 
++#[cfg(ohos_platform)]
++impl EventLoopExtStartupNotify for ActiveEventLoop {
++    fn read_token_from_env(&self) -> Option<ActivationToken> {
++        None
++    }
++}
++
++#[cfg(not(ohos_platform))]
+ impl WindowExtStartupNotify for Window {
+     fn request_activation_token(&self) -> Result<AsyncRequestSerial, NotSupportedError> {
+         self.window.request_activation_token()
+     }
+ }
+ 
++#[cfg(ohos_platform)]
++impl WindowExtStartupNotify for Window {
++    fn request_activation_token(&self) -> Result<AsyncRequestSerial, NotSupportedError> {
++        Err(NotSupportedError::new())
++    }
++}
++
++#[cfg(not(ohos_platform))]
+ impl WindowAttributesExtStartupNotify for WindowAttributes {
+     fn with_activation_token(mut self, token: ActivationToken) -> Self {
+         self.platform_specific.activation_token = Some(token);
+@@ -80,6 +97,13 @@ impl WindowAttributesExtStartupNotify for WindowAttributes {
+     }
+ }
+ 
++#[cfg(ohos_platform)]
++impl WindowAttributesExtStartupNotify for WindowAttributes {
++    fn with_activation_token(self, _token: ActivationToken) -> Self {
++        self
++    }
++}
++
+ /// Remove the activation environment variables from the current process.
+ ///
+ /// This is wise to do before running child processes,
+diff --git a/src/platform_impl/mod.rs b/src/platform_impl/mod.rs
+index 3bfce68..dee8379 100644
+--- a/src/platform_impl/mod.rs
++++ b/src/platform_impl/mod.rs
+@@ -15,6 +15,8 @@ mod orbital;
+ mod web;
+ #[cfg(windows_platform)]
+ mod windows;
++#[cfg(ohos_platform)]
++pub(crate) mod ohos;
+ 
+ #[cfg(android_platform)]
+ use android as platform;
+@@ -30,6 +32,8 @@ use orbital as platform;
+ use web as platform;
+ #[cfg(windows_platform)]
+ use windows as platform;
++#[cfg(ohos_platform)]
++use ohos as platform;
+ 
+ pub use self::platform::*;
+ 
+@@ -74,5 +78,6 @@ impl From<Fullscreen> for RootFullscreen {
+     not(wayland_platform),
+     not(web_platform),
+     not(orbital_platform),
++    not(ohos_platform),
+ ))]
+ compile_error!("The platform you're compiling for is not supported by winit");
+diff --git a/src/event.rs b/src/event.rs
+index 0000000..1111111 100644
+--- a/src/event.rs
++++ b/src/event.rs
+@@ -236,6 +236,7 @@ pub enum WindowEvent {
+     /// admitted after the reset follows it. This is a local input boundary, not an
+     /// acknowledgement from the input method or compositor. It is emitted even when no
+     /// preedit was visible, but not for unsupported, disallowed or failed resets.
++    #[cfg(not(feature = "no-ime-reset-completed"))]
+     ImeResetCompleted { request_id: u64 },
+ 
+     /// The cursor has moved on the window.

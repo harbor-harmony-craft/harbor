@@ -1,0 +1,6 @@
+{
+  "name": "libfigcraft_ohos.so",
+  "types": "./Index.d.ts",
+  "version": "0.1.0",
+  "description": "FigCraft HarmonyOS native ability bridge"
+}

@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "app_name", "value": "Harbor Test App" },
+    { "name": "module_description", "value": "A package used to test Harbor's install path." }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "libcraft_launcher_ohos.so",
+  "types": "./Index.d.ts",
+  "version": "1.0.0",
+  "description": "Craft Launcher on eframe for HarmonyOS"
+}

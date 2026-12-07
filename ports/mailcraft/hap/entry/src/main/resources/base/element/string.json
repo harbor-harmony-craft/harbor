@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MailCraft on the shared HarmonyOS shell"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "MailCraft"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MailCraft"
+    }
+  ]
+}

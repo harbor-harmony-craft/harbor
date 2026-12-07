@@ -1,0 +1,216 @@
+diff --git a/crates/core/src/platform.rs b/crates/core/src/platform.rs
+index 8922443..347bb5c 100644
+--- a/crates/core/src/platform.rs
++++ b/crates/core/src/platform.rs
+@@ -16,6 +16,8 @@ pub enum Os {
+     MacOs,
+     Linux,
+     FreeBsd,
++    /// HarmonyOS PC, where the launcher installs signed HAPs.
++    HarmonyOs,
+ }
+ 
+ impl Os {
+@@ -25,6 +27,7 @@ impl Os {
+             Self::MacOs => "macOS",
+             Self::Linux => "Linux",
+             Self::FreeBsd => "FreeBSD",
++            Self::HarmonyOs => "HarmonyOS",
+         }
+     }
+ }
+@@ -65,6 +68,8 @@ pub enum PackageKind {
+     Flatpak,
+     /// Linux or FreeBSD tarball (`bin/<app>`, `share/…`).
+     TarGz,
++    /// HarmonyOS PC application package (`.hap`), signed for one device before it is installed.
++    Hap,
+ }
+ 
+ impl PackageKind {
+@@ -79,6 +84,7 @@ impl PackageKind {
+             Self::ArchPkg => "Arch package (.pkg.tar.zst)",
+             Self::Flatpak => "Flatpak bundle",
+             Self::TarGz => "Tarball (.tar.gz)",
++            Self::Hap => "HarmonyOS package (.hap)",
+         }
+     }
+ 
+@@ -93,6 +99,7 @@ impl PackageKind {
+             Self::ArchPkg => ".pkg.tar.zst",
+             Self::Flatpak => ".flatpak",
+             Self::TarGz => ".tar.gz",
++            Self::Hap => ".hap",
+         }
+     }
+ }
+@@ -107,7 +114,9 @@ pub struct Platform {
+ impl Platform {
+     /// The platform this binary was built for, or `None` for wasm and unsupported targets.
+     pub fn current() -> Option<Self> {
+-        let os = if cfg!(target_os = "windows") {
++        let os = if cfg!(target_env = "ohos") {
++            Os::HarmonyOs
++        } else if cfg!(target_os = "windows") {
+             Os::Windows
+         } else if cfg!(target_os = "macos") {
+             Os::MacOs
+@@ -135,6 +144,8 @@ impl Platform {
+     pub fn label(self) -> String {
+         match self.os {
+             Os::MacOs => "macOS".into(),
++            // The HAP is one universal package, so the architecture adds nothing here.
++            Os::HarmonyOs => "HarmonyOS".into(),
+             os => format!("{} {}", os.label(), self.arch.label()),
+         }
+     }
+@@ -154,6 +165,8 @@ impl Platform {
+             (Os::Linux, Arch::Riscv64) => &["linux-riscv64"],
+             (Os::FreeBsd, Arch::X64) => &["freebsd-x86_64"],
+             (Os::FreeBsd, Arch::Arm64) => &["freebsd-aarch64"],
++            // The HarmonyOS HAP is one universal package carrying every ABI.
++            (Os::HarmonyOs, _) => &["harmonyos-universal"],
+             (Os::Windows | Os::MacOs | Os::FreeBsd, _) | (Os::Linux, Arch::X86) => &[],
+         }
+     }
+@@ -165,6 +178,7 @@ impl Platform {
+             Os::MacOs => &[PackageKind::Dmg],
+             Os::Linux => &[PackageKind::AppImage, PackageKind::TarGz],
+             Os::FreeBsd => &[PackageKind::TarGz],
++            Os::HarmonyOs => &[PackageKind::Hap],
+         }
+     }
+ 
+@@ -175,6 +189,7 @@ impl Platform {
+             Os::MacOs => &[PackageKind::Dmg],
+             Os::Linux => &[PackageKind::AppImage, PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::TarGz],
+             Os::FreeBsd => &[PackageKind::TarGz],
++            Os::HarmonyOs => &[PackageKind::Hap],
+         }
+     }
+ }
+@@ -214,7 +229,7 @@ fn strip_stem_prefix<'a>(base: &'a str, stem: &str, sep: char) -> Option<&'a str
+ /// Reads `<stem>-<version>-<os>-<arch>[-portable].<ext>` or Studio's `<Stem>_<version>_<arch>[_<locale>].<ext>`;
+ /// `None` for checksums, zsync files, CLI and web bundles, or anything else.
+ pub fn parse_asset_name(name: &str, stems: &[&str]) -> Option<AssetName> {
+-    const KINDS: [PackageKind; 9] = [
++    const KINDS: [PackageKind; 10] = [
+         PackageKind::PortableZip,
+         PackageKind::TarGz,
+         PackageKind::Msi,
+@@ -224,6 +239,7 @@ pub fn parse_asset_name(name: &str, stems: &[&str]) -> Option<AssetName> {
+         PackageKind::Rpm,
+         PackageKind::ArchPkg,
+         PackageKind::Flatpak,
++        PackageKind::Hap,
+     ];
+     let (kind, base) = KINDS.iter().find_map(|k| name.strip_suffix(k.suffix()).map(|b| (*k, b)))?;
+     for stem in stems {
+@@ -525,4 +541,36 @@ mod tests {
+             assert_eq!(pick_asset(&arm_only_release, &["photocraft"], p_x64, &[kind]), None, "x86_64 must never match an aarch64 asset for {kind:?}");
+         }
+     }
++
++    #[test]
++    fn harmonyos_takes_the_universal_hap() {
++        let parsed = parse_asset_name("photocraft-0.5.0-harmonyos-universal.hap", &["photocraft"]).expect("a HAP asset name");
++        assert_eq!(parsed.kind, PackageKind::Hap);
++        assert_eq!(parsed.token, "harmonyos-universal");
++        assert_eq!(parsed.version, "0.5.0");
++
++        let full = release(&[
++            "photocraft-0.5.0-harmonyos-universal.hap",
++            "photocraft-0.5.0-windows-x64.msi",
++            "photocraft-0.5.0-linux-x86_64.AppImage",
++        ]);
++        for arch in [Arch::Arm64, Arch::X64] {
++            let platform = Platform { os: Os::HarmonyOs, arch };
++            let (asset, kind) = pick_asset(&full, &["photocraft"], platform, platform.download_kinds()).expect("the universal HAP");
++            assert_eq!(asset.name, "photocraft-0.5.0-harmonyos-universal.hap");
++            assert_eq!(kind, PackageKind::Hap);
++        }
++
++        // A HAP is never offered on a desktop platform, and a desktop package never on HarmonyOS.
++        for (os, arch) in [(Os::Windows, Arch::X64), (Os::MacOs, Arch::X64), (Os::Linux, Arch::X64), (Os::FreeBsd, Arch::X64)] {
++            let platform = Platform { os, arch };
++            if let Some((asset, kind)) = pick_asset(&full, &["photocraft"], platform, platform.download_kinds()) {
++                assert_ne!(kind, PackageKind::Hap, "{os:?} must not take the HAP");
++                assert!(!asset.name.ends_with(".hap"), "{os:?} took {}", asset.name);
++            }
++        }
++        let harmony = Platform { os: Os::HarmonyOs, arch: Arch::Arm64 };
++        let desktop_only = release(&["photocraft-0.5.0-windows-x64.msi"]);
++        assert!(pick_asset(&desktop_only, &["photocraft"], harmony, harmony.download_kinds()).is_none());
++    }
+ }
+diff --git a/crates/native/src/self_update.rs b/crates/native/src/self_update.rs
+index 17d7df5..668cbc7 100644
+--- a/crates/native/src/self_update.rs
++++ b/crates/native/src/self_update.rs
+@@ -54,21 +54,24 @@ fn to_update_release(release: &Release, repo: &str) -> craft_update::Release {
+     }
+ }
+ 
+-fn to_update_platform(platform: Platform) -> craft_update::Platform {
+-    craft_update::Platform {
+-        os: match platform.os {
+-            artcraft_launcher_core::Os::Windows => craft_update::Os::Windows,
+-            artcraft_launcher_core::Os::MacOs => craft_update::Os::MacOs,
+-            artcraft_launcher_core::Os::Linux => craft_update::Os::Linux,
+-            artcraft_launcher_core::Os::FreeBsd => craft_update::Os::FreeBsd,
+-        },
++fn to_update_platform(platform: Platform) -> Option<craft_update::Platform> {
++    let os = match platform.os {
++        artcraft_launcher_core::Os::Windows => craft_update::Os::Windows,
++        artcraft_launcher_core::Os::MacOs => craft_update::Os::MacOs,
++        artcraft_launcher_core::Os::Linux => craft_update::Os::Linux,
++        artcraft_launcher_core::Os::FreeBsd => craft_update::Os::FreeBsd,
++        // The desktop updater has no HarmonyOS build, and the HarmonyOS port never updates itself.
++        artcraft_launcher_core::Os::HarmonyOs => return None,
++    };
++    Some(craft_update::Platform {
++        os,
+         arch: match platform.arch {
+             artcraft_launcher_core::Arch::X64 => craft_update::Arch::X64,
+             artcraft_launcher_core::Arch::Arm64 => craft_update::Arch::Arm64,
+             artcraft_launcher_core::Arch::X86 => craft_update::Arch::X86,
+             artcraft_launcher_core::Arch::Riscv64 => craft_update::Arch::Riscv64,
+         },
+-    }
++    })
+ }
+ 
+ /// Whether `release` is the version this launcher just updated itself to.
+@@ -101,7 +104,9 @@ pub fn update(
+     last: &dyn Fn() -> Result<(), String>,
+ ) -> Result<(), String> {
+     let update_release = to_update_release(release, repo);
+-    let update_platform = to_update_platform(platform);
++    let Some(update_platform) = to_update_platform(platform) else {
++        return Err("this launcher can't update itself on this system".into());
++    };
+     let update_paths = to_update_paths(paths);
+     let update_http = craft_update::Http::new("ArtCraft-Launcher/SelfUpdate")?;
+     let mut update_phase = |p: craft_update::JobPhase| {
+@@ -162,7 +167,8 @@ fn update_kind(install: &Install) -> craft_update::PackageKind {
+ /// picked as [`update`] picks it. The pick reads only the file names, so the repo is left empty.
+ pub fn installs_from(install: &Install, release: &Release, platform: Platform) -> bool {
+     let app = &craft_update::suite::LAUNCHER;
+-    craft_update::pick_asset(&to_update_release(release, ""), &[app.id], to_update_platform(platform), &[update_kind(install)]).is_some()
++    let Some(update_platform) = to_update_platform(platform) else { return false };
++    craft_update::pick_asset(&to_update_release(release, ""), &[app.id], update_platform, &[update_kind(install)]).is_some()
+ }
+ 
+ /// Finishes an update when this program was started as the update helper.
+diff --git a/crates/ui-egui/src/install_target.rs b/crates/ui-egui/src/install_target.rs
+index ca60644..d8c060e 100644
+--- a/crates/ui-egui/src/install_target.rs
++++ b/crates/ui-egui/src/install_target.rs
+@@ -23,6 +23,7 @@ fn platform_kinds(os: Os) -> &'static [PackageKind] {
+         Os::MacOs => &[PackageKind::Dmg],
+         Os::FreeBsd => &[PackageKind::TarGz],
+         Os::Linux => &[],
++        Os::HarmonyOs => &[PackageKind::Hap],
+     }
+ }
+ 

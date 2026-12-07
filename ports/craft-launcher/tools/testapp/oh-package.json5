@@ -1,0 +1,9 @@
+{
+  "modelVersion": "26.0.0",
+  "name": "harbor-test-app",
+  "version": "1.0.0",
+  "description": "A HAP the launcher's install path is tested against; not an ArtCraft app.",
+  "license": "MIT OR Apache-2.0",
+  "dependencies": {},
+  "devDependencies": {}
+}

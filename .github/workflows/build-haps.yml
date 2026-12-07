@@ -1,0 +1,238 @@
+name: Build HarmonyOS HAPs
+
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "Comma-separated port ids (e.g. craft-launcher,gridcraft) or all"
+        required: true
+        default: "craft-launcher"
+        type: string
+      update_submodules:
+        description: "Pull latest upstream submodule commits for the selected apps before building"
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - main
+    paths:
+      - "ports/**"
+      - "upstream/**"
+      - ".github/workflows/build-haps.yml"
+
+concurrency:
+  group: harbor-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      has_apps: ${{ steps.select.outputs.has_apps }}
+    steps:
+      - name: Checkout repository metadata
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Select ports to build
+        id: select
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+
+          all_apps = sorted([
+              p.name for p in pathlib.Path("ports").iterdir()
+              if p.is_dir() and (p / "hap" / "AppScope" / "app.json5").is_file()
+          ])
+          if "craft-launcher" in all_apps:
+              all_apps = ["craft-launcher"] + [a for a in all_apps if a != "craft-launcher"]
+
+          event = os.environ.get("GITHUB_EVENT_NAME", "")
+          raw_apps = os.environ.get("INPUT_APPS", "").strip()
+
+          selected = []
+          if event == "workflow_dispatch":
+              if raw_apps in ("", "all"):
+                  selected = all_apps
+              else:
+                  wanted = [x.strip() for x in raw_apps.split(",") if x.strip()]
+                  unknown = [x for x in wanted if x not in all_apps]
+                  if unknown:
+                      raise SystemExit(f"Unknown app id(s): {unknown}. Valid: {all_apps}")
+                  selected = wanted
+          else:
+              has_parent = subprocess.run(
+                  ["git", "rev-parse", "--verify", "HEAD~1"],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+              ).returncode == 0
+              if has_parent:
+                  diff = subprocess.check_output(
+                      ["git", "diff", "--name-only", "HEAD~1", "HEAD"], text=True
+                  ).splitlines()
+                  found = set()
+                  for path in diff:
+                      parts = pathlib.PurePosixPath(path).parts
+                      if len(parts) >= 2 and parts[0] in ("ports", "upstream"):
+                          cand = parts[1]
+                          if cand in all_apps:
+                              found.add(cand)
+                  selected = [a for a in all_apps if a in found]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"matrix={json.dumps(selected)}\n")
+              out.write(f"has_apps={'true' if selected else 'false'}\n")
+          print("Selected apps:", selected)
+          PY
+        env:
+          INPUT_APPS: ${{ inputs.apps }}
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.has_apps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        app: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize upstream submodule for ${{ matrix.app }}
+        shell: bash
+        run: |
+          git submodule update --init "upstream/${{ matrix.app }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.update_submodules }}" = "true" ]; then
+            git submodule update --remote "upstream/${{ matrix.app }}"
+          fi
+
+      - name: Install native build utilities
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build rsync
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ports/${{ matrix.app }}/rust
+          prefix-key: v1-${{ matrix.app }}
+
+      - name: Set up HarmonyOS Command Line Tools
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: "6.1.1.280"
+          cache: true
+
+      - name: Prepare patched OHOS crates and i18n
+        shell: bash
+        run: bash ports/shell/scripts/prepare-deps.sh
+
+      - name: Build unsigned arm64 HAP
+        shell: bash
+        env:
+          HARBOR_FEED_URL: https://github.com/${{ github.repository }}/releases/download/harbor-feed/harbor-feed.json
+        run: bash ports/shell/scripts/build-port.sh "${{ matrix.app }}" --out-dir dist
+
+      - name: Upload HAP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hap-${{ matrix.app }}
+          path: dist/*.hap
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-feed:
+    needs: [plan, build]
+    if: always() && needs.plan.outputs.has_apps == 'true' && needs.build.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize craft-launcher submodule for feed tool
+        shell: bash
+        run: git submodule update --init upstream/craft-launcher
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download newly built HAPs
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: hap-*
+          path: new-haps
+          merge-multiple: true
+
+      - name: Merge existing release HAPs, rebuild harbor-feed.json, and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p new-haps release-haps
+          shopt -s nullglob
+          new_files=(new-haps/*-harmonyos-universal.hap)
+          if [ "${#new_files[@]}" -eq 0 ]; then
+            echo "No built HAPs succeeded in this run; skipping feed update."
+            exit 0
+          fi
+
+          # Ensure target release exists.
+          if ! gh release view harbor-feed --repo "$REPO" >/dev/null 2>&1; then
+            gh release create harbor-feed \
+              --repo "$REPO" \
+              --title "Harbor HarmonyOS Feed" \
+              --notes "Unsigned arm64 HarmonyOS HAP builds and harbor-feed.json manifest for Craft Launcher."
+          fi
+
+          # Fetch existing HAPs so partial per-app builds preserve untouched apps in the feed.
+          gh release download harbor-feed \
+            --repo "$REPO" \
+            --pattern '*-harmonyos-universal.hap' \
+            --dir release-haps || true
+
+          # Remove superseded old-version assets locally and remotely for rebuilt apps.
+          remote_assets="$(gh release view harbor-feed --repo "$REPO" --json assets --jq '.assets[].name' || true)"
+          for hap_path in "${new_files[@]}"; do
+            fname="$(basename "$hap_path")"
+            app_prefix="$(python3 -c '
+          import re, sys
+          m = re.match(r"^([a-z0-9-]+)-\d", sys.argv[1])
+          print(m.group(1) if m else "")
+          ' "$fname")"
+            if [ -n "$app_prefix" ]; then
+              rm -f release-haps/"${app_prefix}"-[0-9]*-harmonyos-universal.hap
+              while IFS= read -r existing_name; do
+                if [[ "$existing_name" == "${app_prefix}"-[0-9]*-harmonyos-universal.hap ]] && [ "$existing_name" != "$fname" ]; then
+                  gh release delete-asset harbor-feed "$existing_name" --repo "$REPO" --yes || true
+                fi
+              done <<< "$remote_assets"
+            fi
+            cp -f "$hap_path" release-haps/
+          done
+
+          cargo run \
+            --manifest-path ports/craft-launcher/tools/feed/Cargo.toml \
+            --release -- \
+            --dir release-haps \
+            --base-url "https://github.com/${REPO}/releases/download/harbor-feed" \
+            --out harbor-feed.json \
+            --bundle mailcraft=io.github.zidan44.mailcraft
+
+          gh release upload harbor-feed "${new_files[@]}" harbor-feed.json --repo "$REPO" --clobber

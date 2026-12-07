@@ -1,0 +1,6 @@
+{
+  "name": "libtexturecraft_ohos.so",
+  "types": "./Index.d.ts",
+  "version": "0.1.0",
+  "description": "TextureCraft HarmonyOS native ability bridge"
+}

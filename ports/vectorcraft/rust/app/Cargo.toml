@@ -1,0 +1,38 @@
+[package]
+name = "vectorcraft-ohos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "vectorcraft_ohos"
+crate-type = ["cdylib"]
+
+[dependencies]
+eframe = { workspace = true }
+winit = { workspace = true }
+openharmony-ability = { workspace = true }
+openharmony-ability-derive = { workspace = true }
+napi-ohos = { workspace = true }
+napi-derive-ohos = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+ohos-hilog-binding = { workspace = true }
+eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host" }
+
+craft = { git = "https://github.com/storytold/craft-libs", rev = "3cf0d83ecf83ebe1c9f820afeb2bacaf5472d560", version = "=0.1.0", default-features = false, features = [
+    "ui",
+    "dialogs",
+    "platform",
+    "platform-appearance",
+    "platform-clipboard",
+    "settings",
+    "window",
+] }
+egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
+vectorcraft-engine = { path = "../../../../upstream/vectorcraft/crates/engine" }
+vectorcraft-ui-egui = { path = "../../../../upstream/vectorcraft/crates/ui-egui" }
+
+[build-dependencies]
+napi-build-ohos = "1.2"

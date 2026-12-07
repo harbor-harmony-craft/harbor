@@ -1,0 +1,37 @@
+[package]
+name = "hello-eframe-ohos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Minimal template & smoke-check proving `ports/shell/crates/eframe-ohos-host` builds any
+# standard `eframe::App` for HarmonyOS with zero GridCraft coupling.
+[lib]
+name = "hello_eframe_ohos"
+crate-type = ["cdylib"]
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow"] }
+eframe-ohos-host = { path = "../../crates/eframe-ohos-host" }
+napi-ohos = { version = "1.2", features = ["tokio_rt"] }
+napi-derive-ohos = "1.2"
+openharmony-ability = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+openharmony-ability-derive = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+
+[build-dependencies]
+napi-build-ohos = "1.2"
+
+[patch."https://github.com/harmony-contrib/openharmony-ability"]
+openharmony-ability = { path = "../../../../target/deps/ability-patched/crates/ability" }
+openharmony-ability-derive = { path = "../../../../target/deps/ability-patched/crates/derive" }
+
+[patch.crates-io]
+winit = { path = "../../../../target/deps/winit-merged" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }

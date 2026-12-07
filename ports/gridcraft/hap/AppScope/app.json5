@@ -1,0 +1,12 @@
+{
+  "app": {
+    "bundleName": "ai.storyteller.gridcraft",
+    "vendor": "storytold",
+    // A build number that keeps the install an upgrade: the demo HAP shipped 1000000.
+    "versionCode": 1000001,
+    "versionName": "0.19.1",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name",
+    "configuration": "$profile:configuration",
+  },
+}

@@ -1,0 +1,54 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -81,7 +81,7 @@ i_overlay = { version = "9.2", default-features = false }
+ # wgpu is the primary renderer; glow (OpenGL) is the fallback for GPUs/VMs where wgpu fails.
+ # Default features off: we skip `links` (opening web links pulls in url/idna/ICU Unicode
+ # tables we don't use) and the web-only screen-reader shim. Same set as PhotoCraft, plus glow.
+-eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "glow", "wayland", "x11"] }
++eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "glow"] }
+ # Native file dialogs: Windows common dialogs, macOS NSOpenPanel, Linux XDG desktop portal.
+ rfd = "0.17"
+ # Lists and loads the OS's installed fonts for Preferences › Appearance (MIT).
+@@ -123,6 +123,10 @@ sound-output = ["dep:cpal"]
+ # `--no-default-features --features sound-output` for a CPU-only shell.
+ gpu-stage = ["dep:anicraft-gpu"]
+ 
++[lib]
++name = "anicraft_app"
++path = "src/main.rs"
++
+ [[bin]]
+ name = "anicraft"
+ path = "src/main.rs"
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -22,9 +22,9 @@
+ #[macro_use]
+-mod i18n;
++pub mod i18n;
+ mod a11y;
+ mod actions_panel;
+ mod aids_dialog;
+-mod app;
++pub mod app;
+ mod audio_keys;
+ mod autosave;
+ mod brush_panel;
+@@ -78,7 +78,7 @@
+ mod motion_path;
+ mod onion;
+ mod pathtools;
+-mod platform;
++pub mod platform;
+ mod plugin_export_ui;
+ #[cfg(test)]
+ mod plugin_fixture_tests;
+@@ -88,7 +88,7 @@
+ mod macros_ui_tests;
+ mod macros_ui;
+ mod plugins_ui;
+-mod prefs;
++pub mod prefs;
+ #[cfg(not(target_arch = "wasm32"))]
+ mod process_identity;
+ #[cfg(not(target_arch = "wasm32"))]

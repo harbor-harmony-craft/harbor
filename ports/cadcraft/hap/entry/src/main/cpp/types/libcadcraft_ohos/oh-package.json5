@@ -1,0 +1,6 @@
+{
+  "name": "libcadcraft_ohos.so",
+  "types": "./Index.d.ts",
+  "version": "0.1.0",
+  "description": "CADCraft HarmonyOS native ability bridge"
+}

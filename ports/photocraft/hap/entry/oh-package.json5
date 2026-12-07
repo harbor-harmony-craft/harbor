@@ -1,0 +1,12 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "PhotoCraft on the shared HarmonyOS shell",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "libphotocraft_ohos.so": "file:./src/main/cpp/types/libphotocraft_ohos",
+    "@ohos-rs/ability": "0.3.0"
+  }
+}

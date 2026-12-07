@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "MaterialCraft on HarmonyOS",
+  "main": "",
+  "license": "MIT OR Apache-2.0",
+  "dependencies": {
+    "libmaterialcraft_ohos.so": "file:./src/main/cpp/types/libmaterialcraft_ohos",
+    "@ohos-rs/ability": "0.3.0"
+  }
+}

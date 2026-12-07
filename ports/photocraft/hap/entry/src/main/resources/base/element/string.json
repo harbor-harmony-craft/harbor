@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "PhotoCraft on the shared HarmonyOS shell"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "PhotoCraft"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "PhotoCraft"
+    }
+  ]
+}

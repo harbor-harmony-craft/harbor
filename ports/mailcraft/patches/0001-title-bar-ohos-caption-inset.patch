@@ -1,0 +1,13 @@
+diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
+index 0000000..1111111 100644
+--- a/crates/ui-egui/src/chrome.rs
++++ b/crates/ui-egui/src/chrome.rs
+@@ -389,6 +389,8 @@ pub fn title_bar(app: &mut MailApp, ui: &mut Ui) {
+                 qat_button(ui, app, "redo", redo.trim(), "edit.redo");
+                 qat_end = ui.min_rect().max.x;
+                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++                    // Reserve room for HarmonyOS PC's native top-right minimize/maximize/close buttons.
++                    ui.add_space(148.0);
+                     // The account in use.
+                     let me = app
+                         .session

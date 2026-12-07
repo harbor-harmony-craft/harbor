@@ -1,0 +1,12 @@
+[package]
+name = "hapinspect"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own workspace: it is a local tool, not part of the launcher build.
+[workspace]
+
+[[bin]]
+name = "hapinspect"
+path = "main.rs"

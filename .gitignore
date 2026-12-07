@@ -1,0 +1,14 @@
+# Build output and machine-local state. Source lives in `ports/` and `upstream/`.
+**/target/
+**/build/
+**/oh_modules/
+**/.hvigor/
+**/.hvigor-cache/
+**/.cargo-home/
+**/.cxx/
+**/.idea/
+**/signing/
+*.p12
+*.p7b
+*.cer
+.DS_Store

@@ -1,0 +1,37 @@
+[package]
+name = "deckcraft-ohos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "deckcraft_ohos"
+crate-type = ["cdylib"]
+
+[dependencies]
+eframe = { workspace = true }
+winit = { workspace = true }
+openharmony-ability = { workspace = true }
+openharmony-ability-derive = { workspace = true }
+napi-ohos = { workspace = true }
+napi-derive-ohos = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+ohos-hilog-binding = { workspace = true }
+eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host" }
+
+craft = { git = "https://github.com/storytold/craft-libs", rev = "82ae5969349f2f70175011e01983eea32e4ae905", version = "0.1.0", default-features = false, features = [
+    "ui",
+    "dialogs",
+    "platform",
+    "settings",
+    "window",
+    "font-catalog",
+] }
+deckcraft-engine = { path = "../../../../upstream/deckcraft/crates/engine" }
+deckcraft-fonts = { path = "../../../../upstream/deckcraft/crates/fonts" }
+deckcraft-ui-egui = { path = "../../../../upstream/deckcraft/crates/ui-egui" }
+
+[build-dependencies]
+napi-build-ohos = "1.2"

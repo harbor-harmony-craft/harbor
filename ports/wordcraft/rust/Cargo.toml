@@ -1,0 +1,35 @@
+[workspace]
+members = ["app"]
+resolver = "3"
+
+[workspace.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow"] }
+winit = { version = "0.30.13", features = ["rwh_06"] }
+openharmony-ability = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+openharmony-ability-derive = { git = "https://github.com/harmony-contrib/openharmony-ability", rev = "c912c93d9a618f5a5b2e0c635bbe66604309c447" }
+napi-ohos = { version = "1.2", features = ["tokio_rt"] }
+napi-derive-ohos = "1.2"
+log = "0.4"
+serde_json = "1"
+ohos-hilog-binding = "0.2"
+
+[patch."https://github.com/harmony-contrib/openharmony-ability"]
+openharmony-ability = { path = "../../../target/deps/ability-patched/crates/ability" }
+openharmony-ability-derive = { path = "../../../target/deps/ability-patched/crates/derive" }
+
+[patch."https://github.com/storytold/winit.git"]
+winit = { path = "../../../target/deps/winit-merged" }
+
+[patch.crates-io]
+winit = { path = "../../../target/deps/winit-merged" }
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "5299d8d97dc04648dff735d1bd6f60bd18f10b35" }
+linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "5299d8d97dc04648dff735d1bd6f60bd18f10b35" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+egui_extras = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }

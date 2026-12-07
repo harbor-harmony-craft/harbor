@@ -1,0 +1,56 @@
+diff --git a/crates/ui-egui/src/cjk_font.rs b/crates/ui-egui/src/cjk_font.rs
+index e0e994d..e378732 100644
+--- a/crates/ui-egui/src/cjk_font.rs
++++ b/crates/ui-egui/src/cjk_font.rs
+@@ -253,6 +253,13 @@ fn chinese_candidates() -> Vec<Candidate> {
+             "/usr/local/share/fonts/noto",
+             "/usr/local/share/fonts/noto-cjk",
+         ];
++        // HarmonyOS keeps its own faces under /system/fonts; its SC face is the system's Chinese
++        // face, with the merged Noto CJK collection behind it.
++        #[cfg(target_env = "ohos")]
++        {
++            add("/system/fonts/HarmonyOS_Sans_SC.ttf".into(), "HarmonyOS Sans SC");
++            add("/system/fonts/NotoSansCJK-Regular.ttc".into(), "Noto Sans CJK SC");
++        }
+         for file in ["NotoSansCJK-Regular.ttc", "NotoSansCJKsc-Regular.otf", "NotoSansCJK-VF.ttc"] {
+             for dir in NOTO_DIRS {
+                 add(Path::new(dir).join(file), "Noto Sans CJK SC");
+@@ -325,6 +332,13 @@ fn traditional_chinese_candidates() -> Vec<Candidate> {
+             "/usr/local/share/fonts/noto",
+             "/usr/local/share/fonts/noto-cjk",
+         ];
++        // HarmonyOS keeps its own faces under /system/fonts; its TC face carries the traditional
++        // forms, with the merged Noto CJK collection behind it.
++        #[cfg(target_env = "ohos")]
++        {
++            add("/system/fonts/HarmonyOS_Sans_TC.ttf".into(), "HarmonyOS Sans TC");
++            add("/system/fonts/NotoSansCJK-Regular.ttc".into(), "Noto Sans CJK TC");
++        }
+         for dir in NOTO_DIRS {
+             for (file, family) in NOTO_TC_FILES {
+                 add(Path::new(dir).join(file), family);
+@@ -384,6 +398,11 @@ fn japanese_candidates() -> Vec<Candidate> {
+             "/usr/local/share/fonts/noto",
+             "/usr/local/share/fonts/noto-cjk",
+         ];
++        // HarmonyOS ships the merged Noto CJK collection, whose JP face covers Japanese.
++        #[cfg(target_env = "ohos")]
++        {
++            add("/system/fonts/NotoSansCJK-Regular.ttc".into(), "Noto Sans CJK JP");
++        }
+         for file in ["NotoSansCJK-Regular.ttc", "NotoSansCJKjp-Regular.otf", "NotoSansCJK-VF.ttc"] {
+             for dir in NOTO_DIRS {
+                 add(Path::new(dir).join(file), "Noto Sans CJK JP");
+@@ -444,6 +463,11 @@ fn georgian_candidates() -> Vec<Candidate> {
+     }
+     #[cfg(all(unix, not(target_os = "macos")))]
+     {
++        // HarmonyOS ships a Noto Georgian face under /system/fonts.
++        #[cfg(target_env = "ohos")]
++        {
++            add("/system/fonts/NotoSansGeorgian[wdth,wght].ttf".into(), "Noto Sans Georgian");
++        }
+         // Debian/Ubuntu, Arch, Fedora (static and variable), openSUSE and FreeBSD's ports.
+         for path in [
+             "/usr/share/fonts/truetype/noto/NotoSansGeorgian-Regular.ttf",

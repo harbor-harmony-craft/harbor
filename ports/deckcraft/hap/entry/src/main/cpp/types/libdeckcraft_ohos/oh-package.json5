@@ -1,0 +1,6 @@
+{
+  "name": "libdeckcraft_ohos.so",
+  "types": "./Index.d.ts",
+  "version": "0.1.0",
+  "description": "DeckCraft HarmonyOS native ability bridge"
+}

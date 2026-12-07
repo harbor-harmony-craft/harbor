@@ -1,0 +1,16 @@
+diff --git a/crates/ui-egui/src/app/fonts.rs b/crates/ui-egui/src/app/fonts.rs
+index 76a829a..44ad32a 100644
+--- a/crates/ui-egui/src/app/fonts.rs
++++ b/crates/ui-egui/src/app/fonts.rs
+@@ -102,7 +102,10 @@ impl SheetApp {
+         if seen == self.fonts_seen {
+             return;
+         }
+-        let used = self.used_fonts();
++        // Only track workbook fonts that are actually installed: comparing raw names triggers a
++        // no-op `set_fonts` and one-frame blank paint gate when the background scan ends on a fresh
++        // workbook whose default fonts (e.g. Calibri) are not installed on HarmonyOS.
++        let used = fonts::installed_among(&self.used_fonts());
+         self.fonts_seen = seen;
+         if used == self.fonts_bound {
+             return;

@@ -1,0 +1,39 @@
+// No signing configuration lives in this file: a private key, certificate, Profile and their
+// passwords must not enter the repository. A device refuses an unsigned HAP, so DevEco Studio's
+// automatic signing writes a signingConfigs block (and the product's "signingConfig") into your
+// working copy, where `ports/craft-launcher/.gitignore` keeps the material under `signing/` out of git.
+// The simulator accepts the unsigned HAP the build produces as it is.
+{
+  "app": {
+    "products": [
+      {
+        "name": "default",
+        "targetSdkVersion": "26.0.0",
+        "compatibleSdkVersion": "5.0.5(17)",
+        "runtimeOS": "HarmonyOS"
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

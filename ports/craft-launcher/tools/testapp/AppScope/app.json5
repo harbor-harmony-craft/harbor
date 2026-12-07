@@ -1,0 +1,13 @@
+// A tiny HarmonyOS package the launcher's download/verify/install path is tested against: it is
+// not an ArtCraft app and ships in no release. Building it is how a test proves that a HAP can be
+// fetched, checked against its published SHA-256, staged in Download/harbor and installed.
+{
+  "app": {
+    "bundleName": "org.craftsuite.harbortest",
+    "vendor": "Craft Suite",
+    "versionCode": 1002003,
+    "versionName": "1.2.3",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name"
+  }
+}

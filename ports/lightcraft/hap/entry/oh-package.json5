@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "LightCraft on HarmonyOS",
+  "main": "",
+  "license": "MIT OR Apache-2.0",
+  "dependencies": {
+    "liblightcraft_ohos.so": "file:./src/main/cpp/types/liblightcraft_ohos",
+    "@ohos-rs/ability": "0.3.0"
+  }
+}

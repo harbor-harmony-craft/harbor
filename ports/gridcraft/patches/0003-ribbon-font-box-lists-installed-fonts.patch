@@ -1,0 +1,17 @@
+diff --git a/crates/ui-egui/src/ribbon/home.rs b/crates/ui-egui/src/ribbon/home.rs
+index 7dd55f7..3102a52 100644
+--- a/crates/ui-egui/src/ribbon/home.rs
++++ b/crates/ui-egui/src/ribbon/home.rs
+@@ -577,7 +577,9 @@ fn font_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
+     let name = st.font.name.clone();
+     // The trailing grow atom left-aligns the existing label inside the button.
+     let resp = ui.add_sized([150.0, 24.0], egui::Button::new(egui::RichText::new(&name).font(theme::ui_font(12.5))).right_text(()));
+     control_keytip(app, ui, &resp, "home.fontName");
+     let forced = invoke(app, "home.fontName");
+-    let items: Vec<(&str, String)> = FONTS.iter().map(|f| (*f, f.to_string())).collect();
++    // Excel's font box offers the fonts installed on the machine, not just the standard names.
++    let families = crate::fonts::families();
++    let items: Vec<(&str, String)> = families.iter().map(|family| (family.as_str(), family.clone())).collect();
+     if let ComboResult::Picked(value) = editable_combo(ui, &resp, "font", &name, &items, forced) {
+         act(app, "home.fontName", json!({"name": value}));
+     }

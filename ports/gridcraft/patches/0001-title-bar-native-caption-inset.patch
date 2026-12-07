@@ -1,0 +1,24 @@
+diff --git a/crates/ui-egui/src/ribbon/title_bar.rs b/crates/ui-egui/src/ribbon/title_bar.rs
+index e6de96f..80eaa97 100644
+--- a/crates/ui-egui/src/ribbon/title_bar.rs
++++ b/crates/ui-egui/src/ribbon/title_bar.rs
+@@ -121,7 +121,8 @@ pub fn title_bar(app: &mut SheetApp, ui: &mut Ui) {
+             let left_end = ui.min_rect().right();
+             let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                 if app.window_controls {
+-                    ui.add_space(3.0 * CONTROL_W);
++                    // Reserve room for HarmonyOS PC's native top-right minimize/maximize/close buttons.
++                    ui.add_space(148.0);
+                 }
+                 ui.add_space(8.0);
+                 let __k = icon_button(ui, Icon::Search, t.text_dim, "Search commands", vec2(28.0, ch));
+@@ -216,7 +217,8 @@ const RESIZE_BAND: f32 = 5.0;
+ 
+ /// Draw application controls and edge resizing for frameless windows.
+ pub fn window_frame(app: &mut SheetApp, ctx: &egui::Context) {
+-    if !app.window_controls {
++    // HarmonyOS PC draws native top-right window controls and handles window edge resizing.
++    if true || !app.window_controls {
+         return;
+     }
+     let (maximized, fullscreen) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));

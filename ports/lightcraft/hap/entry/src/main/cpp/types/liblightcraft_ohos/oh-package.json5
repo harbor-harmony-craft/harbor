@@ -1,0 +1,6 @@
+{
+  "name": "liblightcraft_ohos.so",
+  "types": "./Index.d.ts",
+  "version": "0.1.0",
+  "description": "LightCraft HarmonyOS native ability bridge"
+}

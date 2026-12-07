@@ -1,0 +1,1388 @@
+diff --git a/src/platform/ohos.rs b/src/platform/ohos.rs
+index 766798c..9ee3a64 100644
+--- a/src/platform/ohos.rs
++++ b/src/platform/ohos.rs
+@@ -15,6 +15,78 @@ use crate::application::ApplicationHandler;
+ use crate::event_loop::{self, ActiveEventLoop, EventLoop, EventLoopBuilder};
+ use crate::window::{Window, WindowAttributes};
+ 
++/// How many platform input events the backend has received since start (diagnostics: it tells
++/// whether touch and keys reach winit at all).
++pub fn input_events() -> usize {
++    crate::platform_impl::ohos::INPUT_EVENTS.load(core::sync::atomic::Ordering::Relaxed)
++}
++
++/// The last touch position the backend received (diagnostics).
++pub fn last_touch() -> (u32, u32) {
++    let packed = crate::platform_impl::ohos::LAST_TOUCH.load(core::sync::atomic::Ordering::Relaxed);
++    ((packed >> 32) as u32, packed as u32)
++}
++
++/// Window operations that OpenHarmony delegates to ArkTS (`window.Window` / `@kit.InputKit`).
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum WindowCommand {
++    Minimize,
++    Maximize,
++    Restore,
++    /// Restores a minimized window to its pre-minimize state (preserving maximized or floating
++    /// geometry via `mainWindow.restore()` / `startAbility`) without shrinking a maximized window.
++    Unminimize,
++    StartDrag,
++    SetTitle(String),
++    /// HarmonyOS `pointer.PointerStyle` enum integer value (e.g. `0` default, `26` text cursor).
++    SetCursor(u32),
++}
++
++/// Registers the host callback that applies window commands (`Minimize`, `Maximize`, `Restore`,
++/// `StartDrag`, `SetTitle`, `SetCursor`) via ArkTS.
++pub fn set_window_command_handler(handler: fn(WindowCommand)) {
++    let _ = crate::platform_impl::ohos::WINDOW_COMMAND_HANDLER.set(handler);
++}
++
++/// Updates the host window's HarmonyOS window ID and screen-space physical origin (px), used to
++/// translate window-local IME cursor rectangles into absolute physical screen coordinates.
++pub fn set_window_geometry(window_id: i32, left: i32, top: i32) {
++    crate::platform_impl::ohos::set_window_geometry(window_id, left, top);
++}
++
++/// Requests a redraw on the next vsync (for out-of-band NAPI updates such as theme, language or
++/// delivered files).
++pub fn request_redraw() {
++    crate::platform_impl::ohos::request_redraw();
++}
++
++/// Returns `true` once if the user pressed `Ctrl+V` since the last check, so the host can inject
++/// the system clipboard contents as `egui::Event::Paste` without patching `egui-winit`.
++pub fn take_paste_requested() -> bool {
++    crate::platform_impl::ohos::take_paste_requested()
++}
++
++/// Runs `WindowEvent::CloseRequested` synchronously (even when minimized and vsync is paused) so
++/// clean apps exit immediately and dirty apps cancel close, show their prompt, and unminimize back
++/// to their pre-minimize size. Returns `true` when the app approved closing immediately.
++pub fn request_close() -> bool {
++    crate::platform_impl::ohos::request_close()
++}
++
++/// Clears any held modifier state (`Ctrl`, `Shift`, `Alt`, `Meta`) on the next frame.
++/// Called when an in-window modal UIExtension (such as `DocumentViewPicker`) closes after
++/// swallowing the `KeyUp` of the shortcut (e.g. `Ctrl+S` / `Ctrl+O`) that opened it.
++pub fn clear_modifiers() {
++    crate::platform_impl::ohos::clear_modifiers();
++}
++
++/// Overrides the effective OS display scale factor (e.g. `densityPixels * 1.25 * fontSizeScale`)
++/// and queues a native `WindowEvent::ScaleFactorChanged` event on the next frame so every eframe
++/// app scales cleanly without fighting `egui::Context::set_zoom_factor`.
++pub fn set_scale_factor(scale: f32) {
++    crate::platform_impl::ohos::set_scale_factor(scale);
++}
++
+ /// Additional methods on [`EventLoop`] that are specific to OpenHarmony.
+ pub trait EventLoopExtOpenHarmony {
+     /// A type provided by the user that can be passed through `Event::UserEvent`.
+diff --git a/src/platform_impl/ohos/keycodes.rs b/src/platform_impl/ohos/keycodes.rs
+index be5de10..d82c101 100644
+--- a/src/platform_impl/ohos/keycodes.rs
++++ b/src/platform_impl/ohos/keycodes.rs
+@@ -153,10 +153,81 @@ pub fn to_physical_key(keycode: Keycode) -> PhysicalKey {
+         Keycode::Sleep => KeyCode::Sleep, // what about SoftSleep?
+         Keycode::Wakeup => KeyCode::WakeUp,
+ 
+-        keycode => return PhysicalKey::Unidentified(NativeKeyCode::Android(keycode.into())),
++        keycode => return PhysicalKey::Unidentified(NativeKeyCode::Ohos(keycode.into())),
+     })
+ }
+ 
++/// Maps an OpenHarmony keycode to a winit logical key, applying US-QWERTY Shift and CapsLock
++/// character translation because XComponent's native key callback reports raw keycodes only.
++pub fn to_logical_with_shift(keycode: Keycode, shift: bool, caps_lock: bool) -> Key {
++    use openharmony_ability::xcomponent::KeyCode::*;
++    let upper = shift ^ caps_lock;
++    if upper {
++        let ch = match keycode {
++            A => Some("A"),
++            B => Some("B"),
++            C => Some("C"),
++            D => Some("D"),
++            E => Some("E"),
++            F => Some("F"),
++            G => Some("G"),
++            H => Some("H"),
++            I => Some("I"),
++            J => Some("J"),
++            K => Some("K"),
++            L => Some("L"),
++            M => Some("M"),
++            N => Some("N"),
++            O => Some("O"),
++            P => Some("P"),
++            Q => Some("Q"),
++            R => Some("R"),
++            S => Some("S"),
++            T => Some("T"),
++            U => Some("U"),
++            V => Some("V"),
++            W => Some("W"),
++            X => Some("X"),
++            Y => Some("Y"),
++            Z => Some("Z"),
++            _ => None,
++        };
++        if let Some(s) = ch {
++            return Key::Character(s.into());
++        }
++    }
++    if shift {
++        let sym = match keycode {
++            Key1 => Some("!"),
++            Key2 => Some("@"),
++            Key3 => Some("#"),
++            Key4 => Some("$"),
++            Key5 => Some("%"),
++            Key6 => Some("^"),
++            Key7 => Some("&"),
++            Key8 => Some("*"),
++            Key9 => Some("("),
++            Key0 => Some(")"),
++            Minus => Some("_"),
++            Equals => Some("+"),
++            LeftBracket => Some("{"),
++            RightBracket => Some("}"),
++            Backslash => Some("|"),
++            Semicolon => Some(":"),
++            Apostrophe => Some("\""),
++            Comma => Some("<"),
++            Period => Some(">"),
++            Slash => Some("?"),
++            Grave => Some("~"),
++            _ => None,
++        };
++        if let Some(s) = sym {
++            return Key::Character(s.into());
++        }
++    }
++    to_logical(keycode)
++}
++
+ pub fn to_logical(keycode: Keycode) -> Key {
+     use openharmony_ability::xcomponent::KeyCode::*;
+ 
+diff --git a/src/platform_impl/ohos/mod.rs b/src/platform_impl/ohos/mod.rs
+index ae35181..dafb056 100644
+--- a/src/platform_impl/ohos/mod.rs
++++ b/src/platform_impl/ohos/mod.rs
+@@ -2,24 +2,28 @@ use std::cell::{Cell, RefCell};
+ use std::collections::VecDeque;
+ use std::hash::Hash;
+ use std::marker::PhantomData;
+-use std::sync::atomic::{AtomicBool, Ordering};
++use std::rc::Rc;
++use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+ use std::sync::{mpsc, Arc, Mutex};
+ use std::time::Duration;
+ 
+-use openharmony_ability::xcomponent::{Action, TouchEvent};
++use openharmony_ability::xcomponent::{Action, MouseAction, MouseButton, TouchEvent};
+ use tracing::{debug, trace, warn};
+ 
+ use openharmony_ability::{
+-    ime::KeyboardStatus, Configuration, Event as MainEvent, ImeEvent, InputEvent, OpenHarmonyApp,
++    AxisAction, AxisTool, Configuration, Event as MainEvent, ImeEvent, InputEvent, OpenHarmonyApp,
+     OpenHarmonyWaker, Rect,
+ };
+ 
+ use crate::cursor::Cursor;
++use cursor_icon::CursorIcon;
+ use crate::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
+ use crate::error::{self, EventLoopError};
+-use crate::event::{self, ElementState, Force, Ime, InnerSizeWriter, StartCause};
++use crate::event::{self, ElementState, Force, Ime, InnerSizeWriter, MouseScrollDelta, StartCause};
+ use crate::event_loop::{self, ActiveEventLoop as RootAEL, ControlFlow, DeviceEvents};
+-use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
++use crate::keyboard::{
++    Key, KeyCode, KeyLocation, ModifiersKeys, ModifiersState, NamedKey, PhysicalKey,
++};
+ use crate::platform::pump_events::PumpStatus;
+ use crate::window::{
+     self, CursorGrabMode, CustomCursor, CustomCursorSource, Fullscreen, ImePurpose,
+@@ -35,6 +39,132 @@ pub(crate) use crate::icon::NoIcon as PlatformIcon;
+ 
+ static HAS_FOCUS: AtomicBool = AtomicBool::new(true);
+ static HAS_EVENT: AtomicBool = AtomicBool::new(false);
++static REDRAW_REQUESTED: AtomicBool = AtomicBool::new(true);
++static MAXIMIZED: AtomicBool = AtomicBool::new(false);
++static MINIMIZED: AtomicBool = AtomicBool::new(false);
++static WINDOW_DESTROYED: AtomicBool = AtomicBool::new(false);
++static PASTE_REQUESTED: AtomicBool = AtomicBool::new(false);
++static CLOSE_REQUESTED: AtomicBool = AtomicBool::new(false);
++static MODIFIERS_CLEAR_REQUESTED: AtomicBool = AtomicBool::new(false);
++static IME_ALLOWED: AtomicBool = AtomicBool::new(false);
++static WINDOW_ORIGIN_X: AtomicI32 = AtomicI32::new(0);
++static WINDOW_ORIGIN_Y: AtomicI32 = AtomicI32::new(0);
++static LAST_CURSOR_STYLE: AtomicU32 = AtomicU32::new(u32::MAX);
++static OVERRIDE_SCALE_FACTOR: AtomicU32 = AtomicU32::new(0);
++static SCALE_FACTOR_DIRTY: AtomicBool = AtomicBool::new(false);
++
++thread_local! {
++    /// Main-thread synchronous close pump registered by `EventLoop::run_on_demand` so
++    /// `onPrepareToTerminate` runs `CloseRequested` + `RedrawRequested` immediately even when
++    /// minimized and XComponent vsync is paused.
++    static CLOSE_PUMP: RefCell<Option<Rc<dyn Fn() -> bool>>> = const { RefCell::new(None) };
++}
++
++pub(crate) static WINDOW_COMMAND_HANDLER: std::sync::OnceLock<
++    fn(crate::platform::ohos::WindowCommand),
++> = std::sync::OnceLock::new();
++
++pub(crate) fn request_redraw() {
++    REDRAW_REQUESTED.store(true, Ordering::Release);
++}
++
++pub(crate) fn take_paste_requested() -> bool {
++    PASTE_REQUESTED.swap(false, Ordering::AcqRel)
++}
++
++pub(crate) fn request_close() -> bool {
++    let pump = CLOSE_PUMP.with(|slot| slot.borrow().clone());
++    if let Some(pump) = pump {
++        return pump();
++    }
++    CLOSE_REQUESTED.store(true, Ordering::Release);
++    REDRAW_REQUESTED.store(true, Ordering::Release);
++    false
++}
++
++pub(crate) fn clear_modifiers() {
++    MODIFIERS_CLEAR_REQUESTED.store(true, Ordering::Release);
++    REDRAW_REQUESTED.store(true, Ordering::Release);
++}
++
++pub(crate) fn set_scale_factor(scale: f32) {
++    if !scale.is_finite() || scale <= 0.25 || scale > 10.0 {
++        return;
++    }
++    let bits = scale.to_bits();
++    if OVERRIDE_SCALE_FACTOR.swap(bits, Ordering::AcqRel) != bits {
++        SCALE_FACTOR_DIRTY.store(true, Ordering::Release);
++        REDRAW_REQUESTED.store(true, Ordering::Release);
++    }
++}
++
++fn effective_scale(app: &OpenHarmonyApp) -> f64 {
++    let bits = OVERRIDE_SCALE_FACTOR.load(Ordering::Acquire);
++    if bits != 0 {
++        let s = f32::from_bits(bits);
++        if s.is_finite() && s > 0.25 {
++            return s as f64;
++        }
++    }
++    app.scale() as f64
++}
++
++pub(crate) fn set_window_geometry(window_id: i32, left: i32, top: i32) {
++    WINDOW_ORIGIN_X.store(left, Ordering::Relaxed);
++    WINDOW_ORIGIN_Y.store(top, Ordering::Relaxed);
++    if window_id > 0 {
++        openharmony_ability::NativeIme::set_window_id(window_id);
++    }
++}
++
++fn utf16_offset_to_byte(text: &str, utf16_idx: i32) -> usize {
++    if utf16_idx <= 0 {
++        return 0;
++    }
++    let target = utf16_idx as usize;
++    let mut seen = 0usize;
++    for (byte_idx, ch) in text.char_indices() {
++        if seen >= target {
++            return byte_idx;
++        }
++        seen += ch.len_utf16();
++    }
++    text.len()
++}
++
++/// Maps `winit::window::CursorIcon` to HarmonyOS `@ohos.multimodalInput.pointer.PointerStyle`.
++fn ohos_pointer_style(icon: CursorIcon) -> u32 {
++    match icon {
++        CursorIcon::Default => 0,             // DEFAULT
++        CursorIcon::Text => 26,               // TEXT_CURSOR
++        CursorIcon::VerticalText => 39,       // HORIZONTAL_TEXT_CURSOR
++        CursorIcon::Pointer => 19,            // HAND_POINTING
++        CursorIcon::Grab => 18,               // HAND_OPEN
++        CursorIcon::Grabbing => 17,           // HAND_GRABBING
++        CursorIcon::Crosshair => 13,          // CROSS
++        CursorIcon::Cell => 0,                // DEFAULT (HarmonyOS CROSS=13 is a thin dark crosshair, not Excel's cell pointer)
++        CursorIcon::Move | CursorIcon::AllScroll => 21, // MOVE
++        CursorIcon::EwResize | CursorIcon::EResize | CursorIcon::WResize => 5, // WEST_EAST
++        CursorIcon::NsResize | CursorIcon::NResize | CursorIcon::SResize => 6, // NORTH_SOUTH
++        CursorIcon::NeswResize | CursorIcon::NeResize | CursorIcon::SwResize => 11, // NORTH_EAST_SOUTH_WEST
++        CursorIcon::NwseResize | CursorIcon::NwResize | CursorIcon::SeResize => 12, // NORTH_WEST_SOUTH_EAST
++        CursorIcon::ColResize => 22,          // RESIZE_LEFT_RIGHT
++        CursorIcon::RowResize => 23,          // RESIZE_UP_DOWN
++        CursorIcon::Copy | CursorIcon::Alias => 14, // CURSOR_COPY
++        CursorIcon::NotAllowed | CursorIcon::NoDrop => 15, // CURSOR_FORBID
++        CursorIcon::Help => 20,               // HELP
++        CursorIcon::ZoomIn => 27,             // ZOOM_IN
++        CursorIcon::ZoomOut => 28,            // ZOOM_OUT
++        CursorIcon::Wait | CursorIcon::Progress => 42, // LOADING
++        _ => 0,
++    }
++}
++
++fn send_window_command(cmd: crate::platform::ohos::WindowCommand) {
++    if let Some(handler) = WINDOW_COMMAND_HANDLER.get() {
++        handler(cmd);
++    }
++}
+ 
+ struct PeekableReceiver<T> {
+     recv: mpsc::Receiver<T>,
+@@ -54,16 +184,26 @@ impl<T> PeekableReceiver<T> {
+     }
+ }
+ 
++/// How many platform input events the backend has received (diagnostics).
++pub static INPUT_EVENTS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
++
++/// The last touch position the backend received, as (x, y) packed into one atomic (diagnostics).
++pub static LAST_TOUCH: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
++
+ #[derive(Debug, Clone, Eq, PartialEq, Hash)]
+ pub struct KeyEventExtra {}
+ 
+ pub struct EventLoop<T: 'static> {
+     pub(crate) openharmony_app: OpenHarmonyApp,
+     window_target: event_loop::ActiveEventLoop,
+-    cause: StartCause,
+     user_events_sender: mpsc::Sender<T>,
+     user_events_receiver: PeekableReceiver<T>,
+-    event_loop: RefCell<Option<Box<dyn FnMut(event::Event<T>)>>>,
++    event_loop: Rc<RefCell<Option<Box<dyn FnMut(event::Event<T>)>>>>,
++    modifiers: Cell<ModifiersKeys>,
++    caps_lock: Cell<bool>,
++    pinch_scale: Cell<Option<f64>>,
++    pressed_mouse_buttons_this_frame: RefCell<Vec<event::MouseButton>>,
++    deferred_mouse_releases: RefCell<VecDeque<(event::DeviceId, PhysicalPosition<f64>, event::MouseButton)>>,
+ }
+ 
+ #[derive(Clone, PartialEq, Eq, Hash)]
+@@ -93,15 +233,19 @@ impl<T: 'static> EventLoop<T> {
+             window_target: event_loop::ActiveEventLoop {
+                 p: ActiveEventLoop {
+                     app: openharmony_app.clone(),
+-                    control_flow: Cell::new(ControlFlow::default()),
+-                    exit: Cell::new(false),
++                    control_flow: Rc::new(Cell::new(ControlFlow::default())),
++                    exit: Rc::new(Cell::new(false)),
+                 },
+                 _marker: PhantomData,
+             },
+-            cause: StartCause::Init,
+             user_events_sender,
+             user_events_receiver: PeekableReceiver::from_recv(user_events_receiver),
+-            event_loop: RefCell::new(None),
++            event_loop: Rc::new(RefCell::new(None)),
++            modifiers: Cell::new(ModifiersKeys::empty()),
++            caps_lock: Cell::new(false),
++            pinch_scale: Cell::new(None),
++            pressed_mouse_buttons_this_frame: RefCell::new(Vec::new()),
++            deferred_mouse_releases: RefCell::new(VecDeque::new()),
+         })
+     }
+ 
+@@ -109,122 +253,461 @@ impl<T: 'static> EventLoop<T> {
+         &self.window_target
+     }
+ 
++    fn emit(&self, event: event::WindowEvent) {
++        if let Some(handler) = self.event_loop.borrow_mut().as_mut() {
++            handler(event::Event::WindowEvent { window_id: window::WindowId(WindowId), event });
++        }
++    }
++
++    fn update_modifier(&self, keycode: openharmony_ability::xcomponent::KeyCode, pressed: bool) {
++        use openharmony_ability::xcomponent::KeyCode as OhosKeyCode;
++        let flag = match keycode {
++            OhosKeyCode::ShiftLeft => ModifiersKeys::LSHIFT,
++            OhosKeyCode::ShiftRight => ModifiersKeys::RSHIFT,
++            OhosKeyCode::CtrlLeft => ModifiersKeys::LCONTROL,
++            OhosKeyCode::CtrlRight => ModifiersKeys::RCONTROL,
++            OhosKeyCode::AltLeft => ModifiersKeys::LALT,
++            OhosKeyCode::AltRight => ModifiersKeys::RALT,
++            OhosKeyCode::MetaLeft => ModifiersKeys::LSUPER,
++            OhosKeyCode::MetaRight => ModifiersKeys::RSUPER,
++            _ => return,
++        };
++        let mut keys = self.modifiers.get();
++        keys.set(flag, pressed);
++        if keys != self.modifiers.get() {
++            self.modifiers.set(keys);
++            let mut state = ModifiersState::empty();
++            state.set(ModifiersState::SHIFT, keys.intersects(ModifiersKeys::LSHIFT | ModifiersKeys::RSHIFT));
++            state.set(ModifiersState::CONTROL, keys.intersects(ModifiersKeys::LCONTROL | ModifiersKeys::RCONTROL));
++            state.set(ModifiersState::ALT, keys.intersects(ModifiersKeys::LALT | ModifiersKeys::RALT));
++            state.set(ModifiersState::SUPER, keys.intersects(ModifiersKeys::LSUPER | ModifiersKeys::RSUPER));
++            self.emit(event::WindowEvent::ModifiersChanged(event::Modifiers {
++                state,
++                pressed_mods: keys,
++            }));
++        }
++    }
++
++
+     // TODO: For input event, we need some real examples to test it
+     fn handle_input_event(&self, event: &InputEvent) {
++        INPUT_EVENTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+         match event {
+             InputEvent::TouchEvent(motion_event) => {
+                 let window_id = window::WindowId(WindowId);
+                 let device_id = event::DeviceId(DeviceId(motion_event.device_id as _));
+-                let action = motion_event.event_type;
+-
+-                let phase = match motion_event.event_type {
+-                    TouchEvent::Down => Some(event::TouchPhase::Started),
+-                    TouchEvent::Up => Some(event::TouchPhase::Ended),
+-                    TouchEvent::Move => Some(event::TouchPhase::Moved),
+-                    TouchEvent::Cancel => Some(event::TouchPhase::Cancelled),
+-                    _ => {
+-                        None // TODO mouse events
++                if matches!(motion_event.event_type, TouchEvent::Down)
++                    && !HAS_FOCUS.swap(true, Ordering::Relaxed)
++                {
++                    self.emit(event::WindowEvent::Focused(true));
++                }
++
++                for pointer in motion_event.touch_points.iter() {
++                    let pt_type = match pointer.event_type {
++                        TouchEvent::Unknown if pointer.id == motion_event.id => {
++                            motion_event.event_type
++                        },
++                        other => other,
++                    };
++                    let mut phase = match pt_type {
++                        TouchEvent::Down => event::TouchPhase::Started,
++                        TouchEvent::Up => event::TouchPhase::Ended,
++                        TouchEvent::Move => event::TouchPhase::Moved,
++                        TouchEvent::Cancel => event::TouchPhase::Cancelled,
++                        TouchEvent::Unknown => continue,
++                    };
++                    // Multi-touch: only the triggering finger starts or ends; held fingers move.
++                    if matches!(phase, event::TouchPhase::Started | event::TouchPhase::Ended)
++                        && pointer.id != motion_event.id
++                    {
++                        phase = event::TouchPhase::Moved;
++                    }
++                    let position = PhysicalPosition { x: pointer.x as _, y: pointer.y as _ };
++                    LAST_TOUCH.store(
++                        ((pointer.x as u32 as u64) << 32) | (pointer.y as u32 as u64),
++                        core::sync::atomic::Ordering::Relaxed,
++                    );
++                    trace!(
++                        "Input event {device_id:?}, {pt_type:?}, loc={position:?}, pointer={pointer:?}"
++                    );
++
++                    let event = event::Event::WindowEvent {
++                        window_id,
++                        event: event::WindowEvent::Touch(event::Touch {
++                            device_id,
++                            phase,
++                            location: position,
++                            id: pointer.id as u64,
++                            force: Some(Force::Normalized(pointer.force as f64)),
++                        }),
++                    };
++                    if let Some(ref mut h) = *self.event_loop.borrow_mut() {
++                        h(event);
++                    }
++                }
++            },
++            InputEvent::MouseEvent(mouse) => {
++                // The pointer and its buttons, so hover, clicks and drags reach the app the way
++                // they do on any other platform.
++                let device_id = event::DeviceId(DeviceId(0));
++                let position = PhysicalPosition { x: mouse.x as f64, y: mouse.y as f64 };
++                let state = match mouse.action {
++                    MouseAction::Press => {
++                        if !HAS_FOCUS.swap(true, Ordering::Relaxed) {
++                            self.emit(event::WindowEvent::Focused(true));
++                        }
++                        Some(ElementState::Pressed)
+                     },
++                    MouseAction::Release => Some(ElementState::Released),
++                    _ => None,
+                 };
++                if let Some(state) = state {
++                    let button = match mouse.button {
++                        MouseButton::RightButton => event::MouseButton::Right,
++                        MouseButton::MiddleButton => event::MouseButton::Middle,
++                        MouseButton::BackButton => event::MouseButton::Back,
++                        MouseButton::ForwardButton => event::MouseButton::Forward,
++                        _ => event::MouseButton::Left,
++                    };
++                    match state {
++                        ElementState::Pressed => {
++                            // If an earlier same-frame release for this button is still queued,
++                            // flush it before pressing again so state stays balanced.
++                            let mut flushed = Vec::new();
++                            self.deferred_mouse_releases.borrow_mut().retain(|item| {
++                                if item.2 == button {
++                                    flushed.push(*item);
++                                    false
++                                } else {
++                                    true
++                                }
++                            });
++                            for (dev, pos, btn) in flushed {
++                                self.emit(event::WindowEvent::CursorMoved {
++                                    device_id: dev,
++                                    position: pos,
++                                });
++                                self.emit(event::WindowEvent::MouseInput {
++                                    device_id: dev,
++                                    state: ElementState::Released,
++                                    button: btn,
++                                });
++                            }
++                            self.emit(event::WindowEvent::CursorMoved { device_id, position });
++                            {
++                                let mut pressed = self.pressed_mouse_buttons_this_frame.borrow_mut();
++                                if !pressed.contains(&button) {
++                                    pressed.push(button);
++                                }
++                            }
++                            self.emit(event::WindowEvent::MouseInput {
++                                device_id,
++                                state: ElementState::Pressed,
++                                button,
++                            });
++                        },
++                        ElementState::Released => {
++                            // Touchpad tap-to-click / two-finger tap sends Press and Release within
++                            // <1 ms before a frame renders. Delivering both in one egui frame makes
++                            // `clicked()`/`secondary_clicked()` and `pointer.any_pressed()` true on
++                            // the same frame, causing freshly opened menus (like GridCraft's
++                            // object_menu) to immediately dismiss themselves. Defer the release to
++                            // the next vsync so taps behave identically to physical clicks.
++                            let same_frame =
++                                self.pressed_mouse_buttons_this_frame.borrow().contains(&button);
++                            if same_frame {
++                                self.deferred_mouse_releases
++                                    .borrow_mut()
++                                    .push_back((device_id, position, button));
++                                REDRAW_REQUESTED.store(true, Ordering::Release);
++                            } else {
++                                self.emit(event::WindowEvent::CursorMoved { device_id, position });
++                                self.emit(event::WindowEvent::MouseInput {
++                                    device_id,
++                                    state: ElementState::Released,
++                                    button,
++                                });
++                            }
++                        },
++                    }
++                } else {
++                    self.emit(event::WindowEvent::CursorMoved { device_id, position });
++                }
++            },
++            InputEvent::AxisEvent(axis) => {
++                let device_id = event::DeviceId(DeviceId(0));
++                let phase = match axis.action {
++                    AxisAction::Begin => event::TouchPhase::Started,
++                    AxisAction::End => event::TouchPhase::Ended,
++                    AxisAction::Cancel => event::TouchPhase::Cancelled,
++                    AxisAction::Update | AxisAction::None => event::TouchPhase::Moved,
++                };
++                let active_pinch = self.pinch_scale.get().is_some();
++                // On HarmonyOS PC both mouse and touchpad report source_type == Mouse; tool_type
++                // distinguishes discrete mouse wheel (degrees) from touchpad (px scroll / pinch).
++                let is_mouse_wheel = axis.tool == AxisTool::Mouse
++                    || (axis.tool == AxisTool::Unknown
++                        && axis.from_mouse_source
++                        && axis.pinch == 0.0
++                        && !active_pinch);
++
++                // Touchpad pinch zoom: mutually exclusive with scroll so pinch never scrolls and
++                // two-finger scroll never triggers pinch zoom.
++                let is_pinch = !is_mouse_wheel
++                    && (active_pinch
++                        || (axis.pinch > 0.0
++                            && (axis.pinch != 1.0
++                                || (axis.vertical == 0.0 && axis.horizontal == 0.0))));
++                if is_pinch {
++                    match axis.action {
++                        AxisAction::Begin => {
++                            let scale = if axis.pinch > 0.0 { axis.pinch } else { 1.0 };
++                            self.pinch_scale.set(Some(scale));
++                            let delta = if scale != 1.0 { scale.ln() } else { 0.0 };
++                            self.emit(event::WindowEvent::PinchGesture {
++                                device_id,
++                                delta,
++                                phase: event::TouchPhase::Started,
++                            });
++                        },
++                        AxisAction::End | AxisAction::Cancel => {
++                            if let Some(prev) = self.pinch_scale.take() {
++                                let delta = if prev > 0.0 && axis.pinch > 0.0 {
++                                    (axis.pinch / prev).ln()
++                                } else {
++                                    0.0
++                                };
++                                self.emit(event::WindowEvent::PinchGesture {
++                                    device_id,
++                                    delta,
++                                    phase,
++                                });
++                            }
++                        },
++                        AxisAction::Update | AxisAction::None => {
++                            if axis.pinch > 0.0 {
++                                if let Some(prev) = self.pinch_scale.get() {
++                                    self.pinch_scale.set(Some(axis.pinch));
++                                    let delta = (axis.pinch / prev).ln();
++                                    if delta != 0.0 {
++                                        self.emit(event::WindowEvent::PinchGesture {
++                                            device_id,
++                                            delta,
++                                            phase: event::TouchPhase::Moved,
++                                        });
++                                    }
++                                } else if axis.pinch != 1.0 {
++                                    self.pinch_scale.set(Some(axis.pinch));
++                                    self.emit(event::WindowEvent::PinchGesture {
++                                        device_id,
++                                        delta: axis.pinch.ln(),
++                                        phase: event::TouchPhase::Started,
++                                    });
++                                }
++                            }
++                        },
++                    }
++                    return;
++                }
+ 
+-                if let Some(phase) = phase {
+-                    for pointer in motion_event.touch_points.iter() {
+-                        let position = PhysicalPosition { x: pointer.x as _, y: pointer.y as _ };
+-                        trace!(
+-                            "Input event {device_id:?}, {action:?}, loc={position:?}, \
+-                                 pointer={pointer:?}"
+-                        );
+-
+-                        let event = event::Event::WindowEvent {
+-                            window_id,
+-                            event: event::WindowEvent::Touch(event::Touch {
++                if is_mouse_wheel {
++                    // Mouse wheel reports degrees (15 deg per notch) repeated on Begin/Update/End;
++                    // emit once on Update/None.
++                    if matches!(axis.action, AxisAction::Update | AxisAction::None)
++                        && (axis.vertical != 0.0 || axis.horizontal != 0.0)
++                    {
++                        self.emit(event::WindowEvent::MouseWheel {
++                            device_id,
++                            delta: MouseScrollDelta::LineDelta(
++                                -(axis.horizontal as f32) / 15.0,
++                                -(axis.vertical as f32) / 15.0,
++                            ),
++                            phase: event::TouchPhase::Moved,
++                        });
++                    }
++                } else {
++                    // Touchpad two-finger scroll reports incremental px deltas; use PanGesture so
++                    // egui-winit preserves `MouseWheelSource::Trackpad` and logical point scaling.
++                    match axis.action {
++                        AxisAction::Begin => {
++                            self.emit(event::WindowEvent::PanGesture {
++                                device_id,
++                                delta: PhysicalPosition::new(
++                                    -(axis.horizontal as f32),
++                                    -(axis.vertical as f32),
++                                ),
++                                phase: event::TouchPhase::Started,
++                            });
++                        },
++                        AxisAction::End | AxisAction::Cancel => {
++                            self.emit(event::WindowEvent::PanGesture {
+                                 device_id,
++                                delta: PhysicalPosition::new(0.0, 0.0),
+                                 phase,
+-                                location: position,
+-                                id: pointer.id as u64,
+-                                force: Some(Force::Normalized(pointer.force as f64)),
+-                            }),
+-                        };
+-                        if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+-                            h(event);
+-                        }
++                            });
++                        },
++                        AxisAction::Update | AxisAction::None => {
++                            if axis.vertical != 0.0 || axis.horizontal != 0.0 {
++                                self.emit(event::WindowEvent::PanGesture {
++                                    device_id,
++                                    delta: PhysicalPosition::new(
++                                        -(axis.horizontal as f32),
++                                        -(axis.vertical as f32),
++                                    ),
++                                    phase: event::TouchPhase::Moved,
++                                });
++                            }
++                        },
+                     }
+                 }
+             },
+             InputEvent::KeyEvent(key) => {
+-                match key.code {
+-                    keycode => {
+-                        let state = match key.action {
+-                            Action::Down => event::ElementState::Pressed,
+-                            Action::Up => event::ElementState::Released,
+-                            _ => event::ElementState::Released,
+-                        };
+-
+-                        let event = event::Event::WindowEvent {
+-                            window_id: window::WindowId(WindowId),
+-                            event: event::WindowEvent::KeyboardInput {
+-                                device_id: event::DeviceId(DeviceId(key.device_id as _)),
+-                                event: event::KeyEvent {
+-                                    state,
+-                                    physical_key: keycodes::to_physical_key(keycode),
+-                                    logical_key: keycodes::to_logical(keycode),
+-                                    location: keycodes::to_location(keycode),
+-                                    // TODO
+-                                    repeat: false,
+-                                    text: None,
+-                                    platform_specific: KeyEventExtra {},
+-                                },
+-                                is_synthetic: false,
+-                            },
+-                        };
+-                        if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+-                            h(event);
+-                        }
++                let keycode = key.code;
++                let state = match key.action {
++                    Action::Down => event::ElementState::Pressed,
++                    Action::Up => event::ElementState::Released,
++                    _ => return,
++                };
++                if state == event::ElementState::Pressed
++                    && keycode == openharmony_ability::xcomponent::KeyCode::CapsLock
++                {
++                    self.caps_lock.set(!self.caps_lock.get());
++                }
++                self.update_modifier(keycode, state == event::ElementState::Pressed);
++                let mods = self.modifiers.get();
++                let shift = mods.intersects(ModifiersKeys::LSHIFT | ModifiersKeys::RSHIFT);
++                let non_shift_mod = mods.intersects(
++                    ModifiersKeys::LCONTROL
++                        | ModifiersKeys::RCONTROL
++                        | ModifiersKeys::LALT
++                        | ModifiersKeys::RALT
++                        | ModifiersKeys::LSUPER
++                        | ModifiersKeys::RSUPER,
++                );
++                if state == event::ElementState::Pressed
++                    && keycode == openharmony_ability::xcomponent::KeyCode::V
++                    && mods.intersects(ModifiersKeys::LCONTROL | ModifiersKeys::RCONTROL)
++                    && !shift
++                    && !mods.intersects(
++                        ModifiersKeys::LALT
++                            | ModifiersKeys::RALT
++                            | ModifiersKeys::LSUPER
++                            | ModifiersKeys::RSUPER,
++                    )
++                {
++                    PASTE_REQUESTED.store(true, Ordering::Release);
++                }
++                let logical_key =
++                    keycodes::to_logical_with_shift(keycode, shift, self.caps_lock.get());
++                // Only emit character text on key press without Ctrl/Alt/Super (matching desktop
++                // winit); IME commits composed CJK text separately via `Ime::Commit`.
++                let text = if state == event::ElementState::Pressed && !non_shift_mod {
++                    match &logical_key {
++                        Key::Character(text) => Some(text.clone()),
++                        Key::Named(NamedKey::Space) => Some(" ".into()),
++                        _ => None,
++                    }
++                } else {
++                    None
++                };
++                let event = event::Event::WindowEvent {
++                    window_id: window::WindowId(WindowId),
++                    event: event::WindowEvent::KeyboardInput {
++                        device_id: event::DeviceId(DeviceId(key.device_id as _)),
++                        event: event::KeyEvent {
++                            state,
++                            physical_key: keycodes::to_physical_key(keycode),
++                            logical_key,
++                            location: keycodes::to_location(keycode),
++                            repeat: false,
++                            text,
++                            platform_specific: KeyEventExtra {},
++                        },
++                        is_synthetic: false,
+                     },
++                };
++                if let Some(ref mut h) = *self.event_loop.borrow_mut() {
++                    h(event);
+                 }
+             },
+             InputEvent::ImeEvent(data) => match data {
+                 ImeEvent::TextInputEvent(s) => {
+-                    let pre_edit = Ime::Preedit(s.text.clone(), Some((s.text.len(), s.text.len())));
+-
++                    self.emit(event::WindowEvent::Ime(Ime::Commit(s.text.clone())));
++                },
++                ImeEvent::PreviewTextEvent { text, start, end } => {
++                    let cursor = if text.is_empty() {
++                        None
++                    } else {
++                        let s = if *start < 0 {
++                            text.len()
++                        } else {
++                            utf16_offset_to_byte(text, *start)
++                        };
++                        let e = if *end < 0 {
++                            text.len()
++                        } else {
++                            utf16_offset_to_byte(text, *end)
++                        };
++                        Some((s.min(e), s.max(e)))
++                    };
++                    self.emit(event::WindowEvent::Ime(Ime::Preedit(text.clone(), cursor)));
++                },
++                ImeEvent::FinishPreviewEvent => {
++                    self.emit(event::WindowEvent::Ime(Ime::Preedit(String::new(), None)));
++                },
++                ImeEvent::BackspaceEvent(len) => {
++                    let count = (*len).clamp(1, 32) as usize;
+                     if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+-                        h(event::Event::WindowEvent {
+-                            window_id: window::WindowId(WindowId),
+-                            event: event::WindowEvent::Ime(pre_edit),
+-                        });
+-
+-                        h(event::Event::WindowEvent {
+-                            window_id: window::WindowId(WindowId),
+-                            event: event::WindowEvent::Ime(Ime::Commit(s.text.clone())),
+-                        });
++                        for _ in 0..count {
++                            for state in [ElementState::Pressed, ElementState::Released] {
++                                h(event::Event::WindowEvent {
++                                    window_id: window::WindowId(WindowId),
++                                    event: event::WindowEvent::KeyboardInput {
++                                        device_id: event::DeviceId(DeviceId(0)),
++                                        event: event::KeyEvent {
++                                            state,
++                                            logical_key: Key::Named(NamedKey::Backspace),
++                                            physical_key: PhysicalKey::Code(KeyCode::Backspace),
++                                            platform_specific: KeyEventExtra {},
++                                            repeat: false,
++                                            location: KeyLocation::Standard,
++                                            text: None,
++                                        },
++                                        is_synthetic: false,
++                                    },
++                                });
++                            }
++                        }
+                     }
+                 },
+-                ImeEvent::BackspaceEvent(_) => {
++                ImeEvent::DeleteForwardEvent(len) => {
++                    let count = (*len).clamp(1, 32) as usize;
+                     if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+-                        // Mock keyboard input event
+-                        [ElementState::Pressed, ElementState::Released].map(|state| {
+-                            h(event::Event::WindowEvent {
+-                                window_id: window::WindowId(WindowId),
+-                                event: event::WindowEvent::KeyboardInput {
+-                                    device_id: event::DeviceId(DeviceId(0)),
+-                                    event: event::KeyEvent {
+-                                        state,
+-                                        logical_key: Key::Named(NamedKey::Backspace),
+-                                        physical_key: PhysicalKey::Code(KeyCode::Backspace),
+-                                        platform_specific: KeyEventExtra {},
+-                                        repeat: false,
+-                                        location: KeyLocation::Standard,
+-                                        text: None,
++                        for _ in 0..count {
++                            for state in [ElementState::Pressed, ElementState::Released] {
++                                h(event::Event::WindowEvent {
++                                    window_id: window::WindowId(WindowId),
++                                    event: event::WindowEvent::KeyboardInput {
++                                        device_id: event::DeviceId(DeviceId(0)),
++                                        event: event::KeyEvent {
++                                            state,
++                                            logical_key: Key::Named(NamedKey::Delete),
++                                            physical_key: PhysicalKey::Code(KeyCode::Delete),
++                                            platform_specific: KeyEventExtra {},
++                                            repeat: false,
++                                            location: KeyLocation::Standard,
++                                            text: None,
++                                        },
++                                        is_synthetic: false,
+                                     },
+-                                    is_synthetic: false,
+-                                },
+-                            });
+-                        });
++                                });
++                            }
++                        }
+                     }
+                 },
+                 ImeEvent::EnterEvent(_) => {
+                     if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+-                        [ElementState::Pressed, ElementState::Released].map(|state| {
++                        for state in [ElementState::Pressed, ElementState::Released] {
+                             h(event::Event::WindowEvent {
+                                 window_id: window::WindowId(WindowId),
+                                 event: event::WindowEvent::KeyboardInput {
+@@ -241,47 +724,15 @@ impl<T: 'static> EventLoop<T> {
+                                     is_synthetic: false,
+                                 },
+                             });
+-                        });
++                        }
+                     }
+                 },
+-
+-                ImeEvent::ImeStatusEvent(s) => match s {
+-                    KeyboardStatus::Hide => {
+-                        if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+-                            // Mock keyboard input event that make sure egui can receive the event and trigger onblur event
+-                            [ElementState::Pressed, ElementState::Released].map(|state| {
+-                                h(event::Event::WindowEvent {
+-                                    window_id: window::WindowId(WindowId),
+-                                    event: event::WindowEvent::KeyboardInput {
+-                                        device_id: event::DeviceId(DeviceId(0)),
+-                                        event: event::KeyEvent {
+-                                            state,
+-                                            logical_key: Key::Named(NamedKey::Enter),
+-                                            physical_key: PhysicalKey::Code(KeyCode::Enter),
+-                                            platform_specific: KeyEventExtra {},
+-                                            repeat: false,
+-                                            location: KeyLocation::Standard,
+-                                            text: None,
+-                                        },
+-                                        is_synthetic: false,
+-                                    },
+-                                });
+-                            });
+-
+-                            h(event::Event::WindowEvent {
+-                                window_id: window::WindowId(WindowId),
+-                                event: event::WindowEvent::Ime(Ime::Disabled),
+-                            });
+-                        }
+-                    },
+-                    _ => {
+-                        warn!("Unknown openharmony_ability ime status event {s:?}")
+-                    },
++                ImeEvent::ImeStatusEvent(_) => {
++                    // Do not detach or emit `Ime::Disabled` on transient status updates: on
++                    // HarmonyOS PC with a physical keyboard the soft-keyboard status toggles Hide
++                    // even while the text editor remains focused and attached to the IME.
+                 },
+             },
+-            _ => {
+-                warn!("Unknown openharmony_ability input event {event:?}")
+-            },
+         }
+     }
+ 
+@@ -327,13 +778,65 @@ impl<T: 'static> EventLoop<T> {
+             self.event_loop.replace(Some(handle));
+         }
+ 
++        {
++            let event_loop_rc = self.event_loop.clone();
++            let exit_flag = self.window_target.p.exit.clone();
++            let ohos_app = self.openharmony_app.clone();
++            CLOSE_PUMP.with(|slot| {
++                *slot.borrow_mut() = Some(Rc::new(move || {
++                    // Dispatch CloseRequested + one RedrawRequested synchronously so eframe runs
++                    // its close guard even when the window is minimized and vsync is paused.
++                    let emit_win = |ev: event::WindowEvent| {
++                        if let Some(ref mut h) = *event_loop_rc.borrow_mut() {
++                            h(event::Event::WindowEvent {
++                                window_id: window::WindowId(WindowId),
++                                event: ev,
++                            });
++                        }
++                    };
++                    emit_win(event::WindowEvent::CloseRequested);
++                    if !exit_flag.get() && !WINDOW_DESTROYED.load(Ordering::Acquire) {
++                        emit_win(event::WindowEvent::RedrawRequested);
++                    }
++                    if WINDOW_DESTROYED.swap(false, Ordering::AcqRel) {
++                        emit_win(event::WindowEvent::Destroyed);
++                    }
++                    if exit_flag.get() {
++                        exit_flag.set(false);
++                        if let Some(ref mut h) = *event_loop_rc.borrow_mut() {
++                            h(event::Event::LoopExiting);
++                        }
++                        ohos_app.exit(0);
++                        true
++                    } else {
++                        // Close was cancelled (e.g. unsaved-changes dialog opened): bring a
++                        // minimized window back to its pre-minimize state and schedule a repaint.
++                        MINIMIZED.store(false, Ordering::Release);
++                        send_window_command(crate::platform::ohos::WindowCommand::Unminimize);
++                        REDRAW_REQUESTED.store(true, Ordering::Release);
++                        false
++                    }
++                }));
++            });
++        }
++
+         self.openharmony_app.clone().run_loop(|event| {
+             match event {
+                 MainEvent::SurfaceCreate { .. } => {
++                    REDRAW_REQUESTED.store(true, Ordering::Release);
++                    HAS_FOCUS.store(true, Ordering::Relaxed);
+                     if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+                         h(event::Event::NewEvents(StartCause::Init));
+                         h(event::Event::Resumed);
+                     }
++                    // On HarmonyOS the initial WindowStage ACTIVE event fires before XComponent
++                    // creates the surface, so egui-winit's State starts with `focused: false`
++                    // unless we publish initial focus right after Resumed.
++                    self.emit(event::WindowEvent::Focused(true));
++                    // Paint frame 1 immediately on surface creation rather than waiting a full
++                    // vsync tick with an uninitialized surface (eliminates startup flash).
++                    REDRAW_REQUESTED.store(false, Ordering::Release);
++                    self.emit(event::WindowEvent::RedrawRequested);
+                 },
+                 MainEvent::SurfaceDestroy { .. } => {
+                     if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+@@ -341,6 +844,7 @@ impl<T: 'static> EventLoop<T> {
+                     }
+                 },
+                 MainEvent::WindowResize(size) => {
++                    REDRAW_REQUESTED.store(true, Ordering::Release);
+                     let size = PhysicalSize::new(size.width as _, size.height as _);
+                     let event = event::Event::WindowEvent {
+                         window_id: window::WindowId(WindowId),
+@@ -352,13 +856,73 @@ impl<T: 'static> EventLoop<T> {
+                     }
+                 },
+                 MainEvent::WindowRedraw { .. } => {
+-                    let event = event::Event::WindowEvent {
+-                        window_id: window::WindowId(WindowId),
+-                        event: event::WindowEvent::RedrawRequested,
++                    if SCALE_FACTOR_DIRTY.swap(false, Ordering::AcqRel) {
++                        let size = self.openharmony_app.content_rect();
++                        let scale = effective_scale(&self.openharmony_app);
++                        let new_surface_size = Arc::new(Mutex::new(PhysicalSize::new(
++                            size.width as _,
++                            size.height as _,
++                        )));
++                        self.emit(event::WindowEvent::ScaleFactorChanged {
++                            inner_size_writer: InnerSizeWriter::new(Arc::downgrade(
++                                &new_surface_size,
++                            )),
++                            scale_factor: scale,
++                        });
++                        REDRAW_REQUESTED.store(true, Ordering::Release);
++                    }
++                    if MODIFIERS_CLEAR_REQUESTED.swap(false, Ordering::AcqRel)
++                        && !self.modifiers.get().is_empty()
++                    {
++                        self.modifiers.set(ModifiersKeys::empty());
++                        self.emit(event::WindowEvent::ModifiersChanged(
++                            event::Modifiers::default(),
++                        ));
++                    }
++                    if CLOSE_REQUESTED.swap(false, Ordering::AcqRel) {
++                        self.emit(event::WindowEvent::CloseRequested);
++                    }
++                    // Deliver deferred same-frame tap releases on the frame AFTER the Press rendered.
++                    if self.pressed_mouse_buttons_this_frame.borrow().is_empty() {
++                        let releases: Vec<_> =
++                            self.deferred_mouse_releases.borrow_mut().drain(..).collect();
++                        if !releases.is_empty() {
++                            for (dev, pos, btn) in releases {
++                                self.emit(event::WindowEvent::CursorMoved {
++                                    device_id: dev,
++                                    position: pos,
++                                });
++                                self.emit(event::WindowEvent::MouseInput {
++                                    device_id: dev,
++                                    state: ElementState::Released,
++                                    button: btn,
++                                });
++                            }
++                            REDRAW_REQUESTED.store(true, Ordering::Release);
++                        }
++                    }
++                    // On-demand redraw: XComponent invokes this callback on every vsync, so only
++                    // wake the app when a timed repaint is due or a redraw was explicitly requested.
++                    let now = std::time::Instant::now();
++                    let timer_due = match self.window_target.p.control_flow.get() {
++                        ControlFlow::Poll => true,
++                        ControlFlow::WaitUntil(deadline) => now >= deadline,
++                        ControlFlow::Wait => false,
+                     };
+-
+-                    if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+-                        h(event);
++                    if timer_due {
++                        if let Some(ref mut h) = *self.event_loop.borrow_mut() {
++                            h(event::Event::NewEvents(StartCause::ResumeTimeReached {
++                                start: now,
++                                requested_resume: now,
++                            }));
++                        }
++                    }
++                    if REDRAW_REQUESTED.swap(false, Ordering::AcqRel) {
++                        self.emit(event::WindowEvent::RedrawRequested);
++                        self.pressed_mouse_buttons_this_frame.borrow_mut().clear();
++                        if !self.deferred_mouse_releases.borrow().is_empty() {
++                            REDRAW_REQUESTED.store(true, Ordering::Release);
++                        }
+                     }
+                 },
+                 MainEvent::ContentRectChange(_) => {
+@@ -383,6 +947,7 @@ impl<T: 'static> EventLoop<T> {
+                 },
+                 MainEvent::GainedFocus => {
+                     HAS_FOCUS.store(true, Ordering::Relaxed);
++                    MINIMIZED.store(false, Ordering::Release);
+ 
+                     if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+                         h(event::Event::WindowEvent {
+@@ -393,17 +958,21 @@ impl<T: 'static> EventLoop<T> {
+                 },
+                 MainEvent::LostFocus => {
+                     HAS_FOCUS.store(false, Ordering::Relaxed);
+-
+-                    if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+-                        h(event::Event::WindowEvent {
+-                            window_id: window::WindowId(WindowId),
+-                            event: event::WindowEvent::Focused(true),
+-                        });
++                    self.pinch_scale.set(None);
++                    self.pressed_mouse_buttons_this_frame.borrow_mut().clear();
++                    self.deferred_mouse_releases.borrow_mut().clear();
++                    if IME_ALLOWED.swap(false, Ordering::AcqRel) {
++                        self.openharmony_app.hide_keyboard();
+                     }
++                    if !self.modifiers.get().is_empty() {
++                        self.modifiers.set(ModifiersKeys::empty());
++                        self.emit(event::WindowEvent::ModifiersChanged(event::Modifiers::default()));
++                    }
++                    self.emit(event::WindowEvent::Focused(false));
+                 },
+                 MainEvent::ConfigChanged { .. } => {
+                     let size = self.openharmony_app.content_rect();
+-                    let scale = self.openharmony_app.scale();
++                    let scale = effective_scale(&self.openharmony_app);
+                     let new_surface_size = Arc::new(Mutex::new(PhysicalSize::new(
+                         size.width as _,
+                         size.height as _,
+@@ -465,9 +1034,8 @@ impl<T: 'static> EventLoop<T> {
+                 },
+                 MainEvent::UserEvent { .. } => {
+                     if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+-                        if let Ok(event) = self.user_events_receiver.try_recv() {
+-                            let event = event::Event::UserEvent(event);
+-                            h(event);
++                        while let Ok(event) = self.user_events_receiver.try_recv() {
++                            h(event::Event::UserEvent(event));
+                         }
+                     }
+                 },
+@@ -476,11 +1044,16 @@ impl<T: 'static> EventLoop<T> {
+                 },
+             };
+ 
++            if WINDOW_DESTROYED.swap(false, Ordering::AcqRel) {
++                self.emit(event::WindowEvent::Destroyed);
++            }
++
+             if self.window_target.p.exit.get() {
++                self.window_target.p.exit.set(false);
+                 if let Some(ref mut h) = *self.event_loop.borrow_mut() {
+                     h(event::Event::LoopExiting);
+-                    self.openharmony_app.exit(0);
+                 }
++                self.openharmony_app.exit(0);
+             }
+         });
+ 
+@@ -520,8 +1093,8 @@ impl<T: 'static> Clone for EventLoopProxy<T> {
+ #[derive(Clone)]
+ pub struct ActiveEventLoop {
+     pub(crate) app: OpenHarmonyApp,
+-    control_flow: Cell<ControlFlow>,
+-    exit: Cell<bool>,
++    control_flow: Rc<Cell<ControlFlow>>,
++    exit: Rc<Cell<bool>>,
+ }
+ 
+ impl ActiveEventLoop {
+@@ -641,6 +1214,12 @@ pub(crate) struct Window {
+     app: OpenHarmonyApp,
+ }
+ 
++impl Drop for Window {
++    fn drop(&mut self) {
++        WINDOW_DESTROYED.store(true, Ordering::Release);
++    }
++}
++
+ impl Window {
+     pub(crate) fn new(
+         el: &ActiveEventLoop,
+@@ -651,7 +1230,15 @@ impl Window {
+         Ok(Self { app: el.app.clone() })
+     }
+ 
+-    pub fn request_redraw(&self) {}
++    pub fn request_redraw(&self) {
++        REDRAW_REQUESTED.store(true, Ordering::Release);
++    }
++
++    pub fn reset_ime(&self) {}
++
++    /// The ordered IME cancellation fence the suite's winit fork adds for custom editors. The
++    /// OpenHarmony input method has no such request, so there is nothing to reset.
++    pub fn reset_ime_with_request(&self, _request_id: u64) {}
+ 
+     pub(crate) fn maybe_queue_on_main(&self, f: impl FnOnce(&Self) + Send + 'static) {
+         f(self)
+@@ -666,7 +1253,7 @@ impl Window {
+     }
+ 
+     pub fn scale_factor(&self) -> f64 {
+-        self.app.scale() as f64
++        effective_scale(&self.app)
+     }
+ 
+     pub fn primary_monitor(&self) -> Option<MonitorHandle> {
+@@ -718,7 +1305,9 @@ impl Window {
+ 
+     pub fn set_resize_increments(&self, _increments: Option<Size>) {}
+ 
+-    pub fn set_title(&self, _title: &str) {}
++    pub fn set_title(&self, title: &str) {
++        send_window_command(crate::platform::ohos::WindowCommand::SetTitle(title.to_owned()));
++    }
+ 
+     pub fn set_transparent(&self, _transparent: bool) {}
+ 
+@@ -742,16 +1331,34 @@ impl Window {
+         WindowButtons::all()
+     }
+ 
+-    pub fn set_minimized(&self, _minimized: bool) {}
++    pub fn set_minimized(&self, minimized: bool) {
++        if minimized {
++            MINIMIZED.store(true, Ordering::Release);
++            send_window_command(crate::platform::ohos::WindowCommand::Minimize);
++        } else {
++            MINIMIZED.store(false, Ordering::Release);
++            // Delegate to ArkTS `unminimizeWindow()`, which checks `getWindowStatus() === MINIMIZE`
++            // and calls `mainWindow.restore()` (preserving maximized/floating geometry) rather than
++            // `recover()` (which would un-maximize a maximized window).
++            send_window_command(crate::platform::ohos::WindowCommand::Unminimize);
++        }
++    }
+ 
+     pub fn is_minimized(&self) -> Option<bool> {
+         None
+     }
+ 
+-    pub fn set_maximized(&self, _maximized: bool) {}
++    pub fn set_maximized(&self, maximized: bool) {
++        MAXIMIZED.store(maximized, Ordering::Relaxed);
++        send_window_command(if maximized {
++            crate::platform::ohos::WindowCommand::Maximize
++        } else {
++            crate::platform::ohos::WindowCommand::Restore
++        });
++    }
+ 
+     pub fn is_maximized(&self) -> bool {
+-        false
++        MAXIMIZED.load(Ordering::Relaxed)
+     }
+ 
+     pub fn set_fullscreen(&self, _monitor: Option<Fullscreen>) {
+@@ -772,12 +1379,25 @@ impl Window {
+ 
+     pub fn set_window_icon(&self, _window_icon: Option<crate::icon::Icon>) {}
+ 
+-    pub fn set_ime_cursor_area(&self, _position: Position, _size: Size) {}
++    pub fn set_ime_cursor_area(&self, position: Position, size: Size) {
++        let scale = self.scale_factor();
++        let pos = position.to_physical::<f64>(scale);
++        let sz = size.to_physical::<f64>(scale);
++        let origin_x = WINDOW_ORIGIN_X.load(Ordering::Relaxed) as f64;
++        let origin_y = WINDOW_ORIGIN_Y.load(Ordering::Relaxed) as f64;
++        self.app.update_ime_cursor(
++            origin_x + pos.x,
++            origin_y + pos.y,
++            sz.width.max(1.0),
++            sz.height.max(1.0),
++        );
++    }
+ 
+     pub fn set_ime_allowed(&self, allowed: bool) {
+-        if allowed {
++        let prev = IME_ALLOWED.swap(allowed, Ordering::AcqRel);
++        if allowed && !prev {
+             self.app.show_keyboard();
+-        } else {
++        } else if !allowed && prev {
+             self.app.hide_keyboard();
+         }
+     }
+@@ -788,7 +1408,15 @@ impl Window {
+ 
+     pub fn request_user_attention(&self, _request_type: Option<window::UserAttentionType>) {}
+ 
+-    pub fn set_cursor(&self, _: Cursor) {}
++    pub fn set_cursor(&self, cursor: Cursor) {
++        let style = match cursor {
++            Cursor::Icon(icon) => ohos_pointer_style(icon),
++            Cursor::Custom(_) => 0,
++        };
++        if LAST_CURSOR_STYLE.swap(style, Ordering::Relaxed) != style {
++            send_window_command(crate::platform::ohos::WindowCommand::SetCursor(style));
++        }
++    }
+ 
+     pub fn set_cursor_position(&self, _: Position) -> Result<(), error::ExternalError> {
+         Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+@@ -800,7 +1428,8 @@ impl Window {
+ 
+     pub fn set_cursor_visible(&self, _: bool) {}
+     pub fn drag_window(&self) -> Result<(), error::ExternalError> {
+-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
++        send_window_command(crate::platform::ohos::WindowCommand::StartDrag);
++        Ok(())
+     }
+ 
+     pub fn drag_resize_window(
+@@ -925,7 +1554,7 @@ impl MonitorHandle {
+     }
+ 
+     pub fn scale_factor(&self) -> f64 {
+-        self.app.scale() as f64
++        effective_scale(&self.app)
+     }
+ 
+     pub fn refresh_rate_millihertz(&self) -> Option<u32> {
+@@ -970,4 +1599,4 @@ impl VideoModeHandle {
+     pub fn monitor(&self) -> MonitorHandle {
+         self.monitor.clone()
+     }
+-}
++}
+\ No newline at end of file

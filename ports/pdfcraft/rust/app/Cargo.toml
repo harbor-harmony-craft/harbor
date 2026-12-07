@@ -1,0 +1,35 @@
+[package]
+name = "pdfcraft-ohos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "pdfcraft_ohos"
+crate-type = ["cdylib"]
+
+[dependencies]
+eframe = { workspace = true }
+winit = { workspace = true }
+openharmony-ability = { workspace = true }
+openharmony-ability-derive = { workspace = true }
+napi-ohos = { workspace = true }
+napi-derive-ohos = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+ohos-hilog-binding = { workspace = true }
+eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host" }
+
+craft = { git = "https://github.com/storytold/craft-libs", rev = "9888a585552d872ec94734daf064f96a0a25c41e", version = "0.1.0", default-features = false, features = [
+    "ui",
+    "dialogs",
+    "platform",
+    "settings",
+    "window",
+] }
+pdfcraft-engine = { path = "../../../../upstream/pdfcraft/crates/engine" }
+pdfcraft-ui-egui = { path = "../../../../upstream/pdfcraft/crates/ui-egui" }
+
+[build-dependencies]
+napi-build-ohos = "1.2"
