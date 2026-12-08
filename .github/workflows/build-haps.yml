@@ -105,7 +105,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.has_apps == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -166,7 +166,7 @@ jobs:
 
   publish-feed:
     needs: [plan, build]
-    if: always() && needs.plan.outputs.has_apps == 'true' && needs.build.result != 'cancelled'
+    if: ${{ !cancelled() && needs.plan.outputs.has_apps == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
