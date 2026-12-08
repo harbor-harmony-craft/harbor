@@ -971,7 +971,14 @@ export class ShellBridge {
     }
   }
 
+  private drainPendingWrites(): void {
+    while (this.native.takeWriteHandle() > 0) {
+      this.writeExistingHandle();
+    }
+  }
+
   private closeApplication(): void {
+    this.drainPendingWrites();
     const context = this.hostContext;
     if (context === null) {
       return;

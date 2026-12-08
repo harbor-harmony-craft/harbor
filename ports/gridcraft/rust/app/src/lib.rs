@@ -40,11 +40,35 @@ struct MirrorEntry {
     last_stamp: Option<FileStamp>,
 }
 
+/// Follow-up close/quit action deferred while waiting for an asynchronous `DocumentViewPicker.save`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingSaveAfter {
+    close: bool,
+    quit: bool,
+}
+
+/// Updates the deferred close/quit state after `SheetApp::ui` completes a frame.
+///
+/// A non-`saveChanges` save pick (e.g. `Ctrl+S` / `Save As` / `Export`) clears any stale deferred
+/// close, while a pick launched while `saveChanges` was asking records `close = true` + `quit`.
+fn reconcile_after_save(
+    current: Option<PendingSaveAfter>,
+    save_changes_quitting: Option<bool>,
+    pick_started: bool,
+) -> Option<PendingSaveAfter> {
+    if !pick_started {
+        return current;
+    }
+    save_changes_quitting.map(|quit| PendingSaveAfter { close: true, quit })
+}
+
 /// Shared non-blocking state between `Services::pick_save` and `GridCraft::host_tick`.
 #[derive(Default)]
 struct DesktopSaveBridge {
     /// Extension requested by the in-flight `pick_save` call (`"xlsx"`, `"pdf"`, `"csv"`, `"html"`).
     pending_ext: Option<String>,
+    /// Monotonically incremented each time `services::pick_save` initiates a native save picker.
+    pick_seq: u64,
 }
 
 /// Prepares a writable sandbox mirror path `<docs_root>/<handle>/<safe_name>` so upstream
@@ -83,6 +107,7 @@ struct GridCraft {
     docs_root: PathBuf,
     save_bridge: Arc<Mutex<DesktopSaveBridge>>,
     mirrors: HashMap<PathBuf, MirrorEntry>,
+    pending_after_save: Option<PendingSaveAfter>,
 }
 
 impl GridCraft {
@@ -102,7 +127,7 @@ impl GridCraft {
         }
     }
 
-    fn poll_file_deliveries(&mut self) {
+    fn poll_file_deliveries(&mut self, ctx: &eframe::egui::Context) {
         // 1. Desktop `DocumentViewPicker.save` destination picks (Save As & Export PDF/CSV/HTML).
         while let Some(delivery) = host::take_save_pick() {
             let ext = self
@@ -111,6 +136,7 @@ impl GridCraft {
                 .ok()
                 .and_then(|mut s| s.pending_ext.take())
                 .unwrap_or_else(|| "xlsx".to_owned());
+            let after_save = self.pending_after_save.take();
             match delivery {
                 host::SavePickDelivery::Cancelled => {}
                 host::SavePickDelivery::Saved { handle, name } => {
@@ -144,6 +170,19 @@ impl GridCraft {
                             .run_or_alert(cmd, serde_json::json!({ "path": path_str }));
                     }
                     self.flush_modified_mirrors();
+                    if ok
+                        && cmd == "file.save"
+                        && let Some(after) = after_save
+                        && after.close
+                    {
+                        self.app.run_or_alert(
+                            "file.close",
+                            serde_json::json!({ "force": true, "document": true }),
+                        );
+                        if after.quit {
+                            self.app.request_quit(ctx);
+                        }
+                    }
                 }
             }
         }
@@ -200,15 +239,32 @@ impl eframe::App for GridCraft {
     }
 
     fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
+        let save_changes_quitting = self
+            .app
+            .dialog
+            .as_ref()
+            .filter(|d| d.name() == "saveChanges")
+            .map(|d| d.values.get("quit").and_then(|v| v.as_bool()) == Some(true));
+        let pick_seq_before = self.save_bridge.lock().map(|s| s.pick_seq).unwrap_or(0);
         gridcraft_ui_egui::framework::before_ui(ui.ctx(), frame);
         self.app.ui(ui);
         self.flush_modified_mirrors();
+        let pick_seq_after = self
+            .save_bridge
+            .lock()
+            .map(|s| s.pick_seq)
+            .unwrap_or(pick_seq_before);
+        self.pending_after_save = reconcile_after_save(
+            self.pending_after_save,
+            save_changes_quitting,
+            pick_seq_after != pick_seq_before,
+        );
     }
 }
 
 impl host::HostApp for GridCraft {
     fn host_tick(&mut self, ctx: &eframe::egui::Context, state: &host::HostState) {
-        self.poll_file_deliveries();
+        self.poll_file_deliveries(ctx);
         if !self.fonts_reported {
             if gridcraft_ui_egui::fonts::scan_done() {
                 self.fonts_reported = true;
@@ -270,6 +326,7 @@ fn services(save_bridge: Arc<Mutex<DesktopSaveBridge>>) -> Services {
             let suffix_choices = host::doc_store::format_suffix_choices([ext.as_str()]);
             if let Ok(mut bridge) = save_bridge.lock() {
                 bridge.pending_ext = Some(ext);
+                bridge.pick_seq = bridge.pick_seq.wrapping_add(1);
             }
             host::request_save_pick(&file_name, &suffix_choices);
             // Non-blocking: ArkTS delivers the chosen URI handle to `GridCraft::poll_file_deliveries`.
@@ -336,6 +393,7 @@ fn openharmony_app(app: openharmony_ability::OpenHarmonyApp) {
             docs_root,
             save_bridge,
             mirrors: HashMap::new(),
+            pending_after_save: None,
         })
     });
     ohos_hilog_binding::hilog_info!(format!("GridCraft run_native returned {result:?}").as_str());
@@ -345,3 +403,40 @@ fn openharmony_app(app: openharmony_ability::OpenHarmonyApp) {
 
 // Export the shared HarmonyOS NAPI bridge surface from `eframe-ohos-host`.
 host::export_napi_bridge!();
+
+#[cfg(test)]
+mod tests {
+    use super::{PendingSaveAfter, reconcile_after_save};
+
+    #[test]
+    fn reconcile_after_save_tracks_async_quit_and_close_dialog() {
+        // Normal Save As / Ctrl+S on an unsaved workbook must not queue close/quit.
+        assert_eq!(reconcile_after_save(None, None, true), None);
+
+        // Save Changes? (quit=true) launching DocumentViewPicker queues close + quit.
+        let queued_quit = reconcile_after_save(None, Some(true), true);
+        assert_eq!(
+            queued_quit,
+            Some(PendingSaveAfter {
+                close: true,
+                quit: true
+            })
+        );
+
+        // Subsequent UI frames before picker delivery must preserve the queued follow-up.
+        assert_eq!(reconcile_after_save(queued_quit, None, false), queued_quit);
+
+        // File -> Close's Save Changes? (quit=false) queues closing the workbook only.
+        let queued_doc_close = reconcile_after_save(None, Some(false), true);
+        assert_eq!(
+            queued_doc_close,
+            Some(PendingSaveAfter {
+                close: true,
+                quit: false
+            })
+        );
+
+        // Starting another non-saveChanges save picker clears any stale follow-up.
+        assert_eq!(reconcile_after_save(queued_quit, None, true), None);
+    }
+}
