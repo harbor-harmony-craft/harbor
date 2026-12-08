@@ -1,5 +1,5 @@
 diff --git a/crates/ui-egui/src/dialogs/updates_ui.rs b/crates/ui-egui/src/dialogs/updates_ui.rs
-index bcb49806c..fdc799af1 100644
+index bcb49806c..6aa1ecff4 100644
 --- a/crates/ui-egui/src/dialogs/updates_ui.rs
 +++ b/crates/ui-egui/src/dialogs/updates_ui.rs
 @@ -37,7 +37,7 @@ impl Default for Runtime {
@@ -49,17 +49,16 @@ index bcb49806c..fdc799af1 100644
 +        updater
 +    }
 +}
-\ No newline at end of file
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index f643a4f6a..7b414897b 100644
+index 38e0a12a5..cbc7a2097 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -489,6 +489,8 @@ pub use dialogs::missing_fonts;
+@@ -521,6 +521,8 @@ pub use dialogs::missing_fonts;
  pub use dialogs::plugins_ui;
  pub use dialogs::sampled_color;
  pub use dialogs::updates_ui;
 +#[cfg(not(target_arch = "wasm32"))]
 +pub use dialogs::updates_ui::set_harbor_update_hook;
  pub use dialogs::variables_panel;
+ pub use dialogs::version_compare;
  pub use home::home_recents;
- pub use home::online;

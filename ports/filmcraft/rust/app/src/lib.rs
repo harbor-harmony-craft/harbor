@@ -86,12 +86,10 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
         .unwrap_or_else(|| std::env::temp_dir().join("filmcraft-ohos-opened"));
     let result = host::run("FilmCraft", ability, move |cc| {
         filmcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
-        filmcraft_ui_egui::install_ime_reset_callbacks(&cc.egui_ctx);
 
         let session = Session::default();
-        let mut app = FilmcraftApp::new(session);
+        let mut app = FilmcraftApp::new(session, &cc.egui_ctx);
         app.set_startup_update_check(false);
-        app.integrated_titlebar = false;
         if let Some(rs) = cc.wgpu_render_state.clone() {
             app.set_wgpu(rs);
         }

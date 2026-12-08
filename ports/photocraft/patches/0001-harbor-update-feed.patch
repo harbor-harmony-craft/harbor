@@ -1,17 +1,17 @@
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index bc9f084..50546c1 100644
+index d6853c0eb..379097a7c 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -69,6 +69,7 @@ pub mod theme;
+@@ -70,6 +70,7 @@ pub mod theme;
  pub mod tone;
  pub(crate) mod tool_memory;
  pub mod updates_ui;
 +pub use updates_ui::set_harbor_update_hook;
- 
- use std::collections::HashMap;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod warm;
  
 diff --git a/crates/ui-egui/src/menus/state.rs b/crates/ui-egui/src/menus/state.rs
-index 4c6c6b5..46caf78 100644
+index b1ce2951d..3a7aaf9f2 100644
 --- a/crates/ui-egui/src/menus/state.rs
 +++ b/crates/ui-egui/src/menus/state.rs
 @@ -123,7 +123,7 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {
@@ -24,19 +24,22 @@ index 4c6c6b5..46caf78 100644
          i if i.starts_with(DOCUMENT_ITEM) => true,
          i if crate::links::url_for(i).is_some() => true,
 diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
-index 29c3f08..ea1706f 100644
+index 35ff60bda..fe6f05f83 100644
 --- a/crates/ui-egui/src/updates_ui.rs
 +++ b/crates/ui-egui/src/updates_ui.rs
-@@ -27,7 +27,7 @@ impl Default for Runtime {
+@@ -27,7 +27,10 @@ impl Default for Runtime {
          Self {
              #[cfg(not(target_arch = "wasm32"))]
-             updater: stable_updater(crate::os_window::identity(), || {
+             updater: stable_updater(crate::os_window::selected_identity(), || {
 -                craft::update::updater::Updater::new(&crate::UPDATE_APP, photocraft_engine::build_info::VERSION)
-+                apply_harbor_source(craft::update::updater::Updater::new(&crate::UPDATE_APP, photocraft_engine::build_info::VERSION), photocraft_engine::build_info::VERSION)
++                apply_harbor_source(
++                    craft::update::updater::Updater::new(&crate::UPDATE_APP, photocraft_engine::build_info::VERSION),
++                    photocraft_engine::build_info::VERSION,
++                )
              }),
              #[cfg(not(target_arch = "wasm32"))]
              result_dialog: None,
-@@ -243,3 +243,37 @@ mod profile_tests {
+@@ -263,3 +266,37 @@ mod profile_tests {
          assert_eq!(calls.get(), 1);
      }
  }

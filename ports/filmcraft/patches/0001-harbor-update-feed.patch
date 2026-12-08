@@ -1,20 +1,20 @@
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 65912ba7..13ba59fe 100644
+index f4f948f33..912fe0ba4 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -81,6 +81,7 @@ pub mod state;
- pub mod theme;
- mod theme_favorites;
+@@ -82,6 +82,7 @@ mod shuttle;
+ pub mod source_playback;
+ pub mod state;
  pub mod updates_ui;
 +pub use updates_ui::set_harbor_update_hook;
+ mod value_edit;
  pub mod widgets;
  
- use std::collections::{HashMap, VecDeque};
 diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
-index a86a36b1..6b7de7e1 100644
+index 65fd8726b..168eda3d7 100644
 --- a/crates/ui-egui/src/updates_ui.rs
 +++ b/crates/ui-egui/src/updates_ui.rs
-@@ -35,7 +35,7 @@ impl Default for Runtime {
+@@ -88,7 +88,7 @@ impl Default for Runtime {
      fn default() -> Self {
          Self {
              #[cfg(not(target_arch = "wasm32"))]
@@ -23,7 +23,7 @@ index a86a36b1..6b7de7e1 100644
              #[cfg(not(target_arch = "wasm32"))]
              dialogs: DialogHost::new(),
              #[cfg(not(target_arch = "wasm32"))]
-@@ -363,3 +363,37 @@ mod nightly_tests {
+@@ -378,3 +378,37 @@ mod nightly_tests {
          assert!(super::check(&mut app).unwrap_err().contains("ArtCraft Launcher"));
      }
  }
@@ -40,14 +40,14 @@ index a86a36b1..6b7de7e1 100644
 +
 +#[cfg(not(target_arch = "wasm32"))]
 +#[allow(clippy::useless_conversion)]
-+fn apply_harbor_source(updater: craft_update::updater::Updater, current_version: &str) -> craft_update::updater::Updater {
++fn apply_harbor_source(updater: craft::update::updater::Updater, current_version: &str) -> craft::update::updater::Updater {
 +    if let Some(&hook) = HARBOR_UPDATE_HOOK.get() {
 +        let current = current_version.to_owned();
 +        updater.with_source(std::sync::Arc::new(move || {
 +            match hook(crate::UPDATE_APP.id, &current) {
-+                Ok(Some((tag, version, name, html_url, notes))) => Ok(Some(craft_update::Release {
++                Ok(Some((tag, version, name, html_url, notes))) => Ok(Some(craft::update::Release {
 +                    tag,
-+                    version: craft_update::parse_version(&version),
++                    version: craft::update::parse_version(&version),
 +                    name,
 +                    html_url,
 +                    notes,
@@ -61,4 +61,3 @@ index a86a36b1..6b7de7e1 100644
 +        updater
 +    }
 +}
-\ No newline at end of file
