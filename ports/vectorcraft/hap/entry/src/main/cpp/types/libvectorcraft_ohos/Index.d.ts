@@ -28,6 +28,7 @@ export const takeSavePickExtensions: () => string;
 export const takeWriteHandle: () => number;
 export const takeWriteBase64: () => string;
 export const setWindowGeometry: (windowId: number, left: number, top: number) => void;
+export const setTitleButtonRect: (right: number, top: number, width: number, height: number) => void;
 export const takeUrl: () => string;
 export const takeTitle: () => string;
 export const requestClose: () => boolean;

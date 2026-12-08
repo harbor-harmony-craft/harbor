@@ -174,19 +174,20 @@ impl eframe::App for CraftLauncherApp {
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
         self.launcher.ui(ui, &mut self.host);
 
-        // Cover Craft Launcher's in-canvas Windows caption buttons (`138 x 48` pt top-right) so
-        // HarmonyOS's native min/max/close buttons sit cleanly over the unified header fill.
+        // Cover Craft Launcher's in-canvas Windows caption buttons (`137 x 46.5` pt top-right) so
+        // HarmonyOS's native min/max/close buttons sit cleanly over the unified header fill
+        // without erasing the 1 pt bottom hairline (`HEADER_H = 48.0`) or vertical Settings rule.
         let ctx = ui.ctx();
         let screen = ctx.input(|i| i.content_rect());
         let fill = shell_host::sample_title_bar_fill(ctx, ui.layer_id())
             .unwrap_or_else(|| ui.style().visuals.panel_fill);
         let cover = eframe::egui::Rect::from_min_max(
-            eframe::egui::pos2(screen.right() - 138.0, screen.top()),
-            eframe::egui::pos2(screen.right(), screen.top() + 48.0),
+            eframe::egui::pos2(screen.right() - 137.0, screen.top()),
+            eframe::egui::pos2(screen.right(), screen.top() + 46.5),
         );
         ctx.layer_painter(eframe::egui::LayerId::new(
             eframe::egui::Order::Middle,
-            ui.id().with("ohos_launcher_caption_cover"),
+            ui.scope_id().with("ohos_launcher_caption_cover"),
         ))
         .rect_filled(cover, 0.0, fill);
     }

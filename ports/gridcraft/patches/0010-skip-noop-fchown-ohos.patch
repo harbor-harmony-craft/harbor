@@ -1,0 +1,25 @@
+diff --git a/crates/engine/src/io.rs b/crates/engine/src/io.rs
+index dccee651..67c0103a 100644
+--- a/crates/engine/src/io.rs
++++ b/crates/engine/src/io.rs
+@@ -1151,8 +1151,18 @@ fn atomic_write(
+     if let Some(m) = &prior_meta {
+         use cap_std::fs::MetadataExt as _;
+         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+-        let _ = std::os::unix::fs::fchown(&file, None, Some(m.gid()));
+-        let group_kept = file.metadata().map(|now| now.gid() == m.gid()).inspect_err(|_| {
++        // Avoid invoking fchown on HarmonyOS when the new file already shares the prior group
++        // (or at all on OHOS, where sandbox seccomp policies kill fchown with SIGSYS).
++        let same_group = file.metadata().map(|now| now.gid() == m.gid());
++        let group_kept = match same_group {
++            Ok(true) => Ok(true),
++            Ok(false) if !cfg!(target_env = "ohos") => {
++                let _ = std::os::unix::fs::fchown(&file, None, Some(m.gid()));
++                file.metadata().map(|now| now.gid() == m.gid())
++            }
++            other => other,
++        }
++        .inspect_err(|_| {
+             let _ = dir.remove_file(&tmp);
+         })?;
+         if let Some(mode) = restored_mode(m.mode(), group_kept) {

@@ -62,6 +62,7 @@ export interface ShellNative {
   takeWriteHandle: () => number;
   takeWriteBase64: () => string;
   setWindowGeometry: (windowId: number, left: number, top: number) => void;
+  setTitleButtonRect?: (right: number, top: number, width: number, height: number) => void;
   takeUrl: () => string;
   takeTitle: () => string;
   takeHostFetchRequest?: () => string;
@@ -550,6 +551,7 @@ export abstract class ShellAbility extends RustAbility {
         return;
       }
       try {
+        const native = this.getNative() as ShellNative;
         const mainWindow = windowStage.getMainWindowSync();
         AppStorage.setOrCreate("mainWindow", mainWindow);
         const mode = this.effectiveColorMode(this.context.config.colorMode);
@@ -563,6 +565,7 @@ export abstract class ShellAbility extends RustAbility {
             this.applyDecorButtonStyle(mainWindow, mode, this.context.config);
             try {
               const rect = mainWindow.getTitleButtonRect();
+              native.setTitleButtonRect?.(rect.right, rect.top, rect.width, rect.height);
               console.info(
                 `${this.moduleName} initial titleButtonRect: right=${rect.right} top=${rect.top} width=${rect.width} height=${rect.height}`,
               );
@@ -571,6 +574,7 @@ export abstract class ShellAbility extends RustAbility {
             }
             try {
               mainWindow.on("windowTitleButtonRectChange", (rect: window.TitleButtonRect) => {
+                native.setTitleButtonRect?.(rect.right, rect.top, rect.width, rect.height);
                 console.info(
                   `${this.moduleName} titleButtonRect: right=${rect.right} top=${rect.top} width=${rect.width} height=${rect.height}`,
                 );
@@ -578,7 +582,11 @@ export abstract class ShellAbility extends RustAbility {
             } catch (_err) {
               // Optional on non-2in1 devices.
             }
+          } else {
+            native.setTitleButtonRect?.(0, 0, 0, 0);
           }
+        } else {
+          native.setTitleButtonRect?.(0, 0, 0, 0);
         }
         try {
           const initialStatus = mainWindow.getWindowStatus();

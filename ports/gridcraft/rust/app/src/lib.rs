@@ -188,12 +188,19 @@ impl GridCraft {
 }
 
 impl eframe::App for GridCraft {
+    fn raw_input_hook(&mut self, ctx: &eframe::egui::Context, raw: &mut eframe::egui::RawInput) {
+        self.app.raw_input_hook(ctx, raw);
+        self.app.before_input(ctx);
+    }
+
     fn logic(&mut self, ctx: &eframe::egui::Context, _frame: &mut eframe::Frame) {
         self.app.logic(ctx);
+        self.app.close_path(ctx);
         self.flush_modified_mirrors();
     }
 
-    fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
+        gridcraft_ui_egui::framework::before_ui(ui.ctx(), frame);
         self.app.ui(ui);
         self.flush_modified_mirrors();
     }
@@ -301,6 +308,9 @@ fn openharmony_app(app: openharmony_ability::OpenHarmonyApp) {
             .as_deref()
             .and_then(gridcraft_ui_egui::i18n::Language::parse)
             .unwrap_or_else(gridcraft_ui_egui::i18n::Language::system);
+        // Install the shared `craft_ui` framework runtime so close_path / unsaved-changes prompts
+        // hold CloseRequested cleanly until the user answers Save / Don't Save / Cancel.
+        gridcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
         // The system fonts (including the CJK faces) come from `SheetApp`'s own setup (the font
         // scan was already started at ability entry).
         SheetApp::setup_context_for_language(&cc.egui_ctx, dark, language);

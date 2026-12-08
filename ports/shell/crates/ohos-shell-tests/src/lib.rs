@@ -4,6 +4,8 @@
 //! - Multi-touch touchscreen per-finger phase rules
 //! - IME UTF-16 preedit offset conversion
 
+#[path = "../../eframe-ohos-host/src/caption_guard.rs"]
+pub mod caption_guard;
 #[path = "../../eframe-ohos-host/src/doc_store.rs"]
 pub mod doc_store;
 #[path = "../../eframe-ohos-host/src/harbor_feed.rs"]
@@ -523,5 +525,47 @@ mod tests {
         assert_ne!(p2, p3);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn caption_guard_blocks_native_button_clicks_and_stray_releases() {
+        let exclusion = caption_guard::CaptionRect::from_title_button_vp(
+            0.0, 0.0, 1000.0, 700.0, 0.0, 0.0, 129.0, 47.0, 0.8,
+        )
+        .expect("valid exclusion rect");
+        assert!(exclusion.contains(950.0, 20.0));
+        assert!(!exclusion.contains(850.0, 20.0));
+
+        let mut g = caption_guard::CaptionPointerGuard::default();
+        assert_eq!(
+            g.on_move(exclusion, 950.0, 20.0),
+            caption_guard::PointerDecision::ReplaceWithPointerGone
+        );
+        assert_eq!(
+            g.on_move(exclusion, 955.0, 22.0),
+            caption_guard::PointerDecision::Drop
+        );
+        assert_eq!(
+            g.on_button(exclusion, 955.0, 22.0, true),
+            caption_guard::PointerDecision::Drop
+        );
+        // Releasing outside after pressing inside must also drop the unmatched release.
+        assert_eq!(
+            g.on_button(exclusion, 850.0, 20.0, false),
+            caption_guard::PointerDecision::Drop
+        );
+        // Normal clicks outside keep working cleanly.
+        assert_eq!(
+            g.on_move(exclusion, 850.0, 20.0),
+            caption_guard::PointerDecision::Keep
+        );
+        assert_eq!(
+            g.on_button(exclusion, 850.0, 20.0, true),
+            caption_guard::PointerDecision::Keep
+        );
+        assert_eq!(
+            g.on_button(exclusion, 850.0, 20.0, false),
+            caption_guard::PointerDecision::Keep
+        );
     }
 }

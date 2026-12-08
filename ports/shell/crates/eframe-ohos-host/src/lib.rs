@@ -14,6 +14,7 @@ use winit::platform::ohos::{
     EventLoopBuilderExtOpenHarmony as _, EventLoopExtOpenHarmony as _, WindowCommand,
 };
 
+pub mod caption_guard;
 pub mod clipboard;
 pub mod doc_store;
 pub mod harbor_feed;
@@ -726,6 +727,50 @@ pub fn set_window_geometry(window_id: i32, left: i32, top: i32) {
     winit::platform::ohos::set_window_geometry(window_id, left, top);
 }
 
+static TITLE_BUTTON_RECT: Mutex<(f32, f32, f32, f32)> = Mutex::new((0.0, 0.0, 0.0, 0.0));
+
+/// Records the ArkUI `window.TitleButtonRect` (`right`, `top`, `width`, `height` in vp) so the
+/// host can prevent overlaid native caption clicks from passing through to in-canvas buttons.
+pub fn set_title_button_rect(right: f64, top: f64, width: f64, height: f64) {
+    let clean = |v: f64| if v.is_finite() && v > 0.0 { v as f32 } else { 0.0 };
+    if let Ok(mut rect) = TITLE_BUTTON_RECT.lock() {
+        *rect = (clean(right), clean(top), clean(width), clean(height));
+    }
+}
+
+/// Filters pointer events targeting HarmonyOS's overlaid top-right native caption buttons
+/// (`min` / `max` / `close`) so an underlying app control cannot also fire on the same click.
+pub fn filter_caption_pointer_events(
+    events: &mut Vec<eframe::egui::Event>,
+    exclusion: caption_guard::CaptionRect,
+    guard: &mut caption_guard::CaptionPointerGuard,
+) {
+    let mut i = 0;
+    while i < events.len() {
+        let decision = match &events[i] {
+            eframe::egui::Event::PointerButton { pos, pressed, .. } => {
+                guard.on_button(exclusion, pos.x, pos.y, *pressed)
+            }
+            eframe::egui::Event::PointerMoved(pos) => guard.on_move(exclusion, pos.x, pos.y),
+            eframe::egui::Event::PointerGone => {
+                guard.on_pointer_gone();
+                caption_guard::PointerDecision::Keep
+            }
+            _ => caption_guard::PointerDecision::Keep,
+        };
+        match decision {
+            caption_guard::PointerDecision::Keep => i += 1,
+            caption_guard::PointerDecision::Drop => {
+                events.remove(i);
+            }
+            caption_guard::PointerDecision::ReplaceWithPointerGone => {
+                events[i] = eframe::egui::Event::PointerGone;
+                i += 1;
+            }
+        }
+    }
+}
+
 /// The pending window title update, drained.
 pub fn take_title() -> String {
     let mut title = String::new();
@@ -1050,6 +1095,7 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 struct Host<A: HostApp> {
     app: A,
     last_ui_dark: Option<bool>,
+    caption_guard: caption_guard::CaptionPointerGuard,
 }
 
 impl eframe::App for Box<dyn HostApp> {
@@ -1253,6 +1299,28 @@ impl<A: HostApp> eframe::App for Host<A> {
         raw_input.system_theme = system_dark().map(|dark| {
             if dark { eframe::egui::Theme::Dark } else { eframe::egui::Theme::Light }
         });
+        let (right_vp, top_vp, width_vp, height_vp) = TITLE_BUTTON_RECT
+            .lock()
+            .map(|r| *r)
+            .unwrap_or((0.0, 0.0, 0.0, 0.0));
+        if width_vp > 0.0 && height_vp > 0.0 {
+            let density = system_display_metrics().density.unwrap_or(1.0);
+            let ppp = ctx.pixels_per_point().max(0.1);
+            let screen = raw_input.screen_rect.unwrap_or_else(|| ctx.content_rect());
+            if let Some(exclusion) = caption_guard::CaptionRect::from_title_button_vp(
+                screen.left(),
+                screen.top(),
+                screen.right(),
+                screen.bottom(),
+                right_vp,
+                top_vp,
+                width_vp,
+                height_vp,
+                density / ppp,
+            ) {
+                filter_caption_pointer_events(&mut raw_input.events, exclusion, &mut self.caption_guard);
+            }
+        }
         self.app.raw_input_hook(ctx, raw_input);
     }
 }
@@ -1342,6 +1410,7 @@ where
             Ok(Box::new(Host {
                 app,
                 last_ui_dark: None,
+                caption_guard: caption_guard::CaptionPointerGuard::default(),
             }))
         }),
         &event_loop,
@@ -1612,6 +1681,11 @@ macro_rules! export_napi_bridge {
         #[napi_derive_ohos::napi]
         fn set_window_geometry(window_id: i32, left: i32, top: i32) {
             $crate::set_window_geometry(window_id, left, top);
+        }
+
+        #[napi_derive_ohos::napi]
+        fn set_title_button_rect(right: f64, top: f64, width: f64, height: f64) {
+            $crate::set_title_button_rect(right, top, width, height);
         }
 
         #[napi_derive_ohos::napi]
