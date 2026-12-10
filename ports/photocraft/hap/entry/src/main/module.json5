@@ -43,7 +43,7 @@
           }
         ],
         "metadata": [
-          { "name": "harbor.version", "value": "0.24.5" }
+          { "name": "harbor.version", "value": "0.24.6" }
         ]
       }
     ]
