@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 72be2b0..1615654 100644
+index 72be2b0e..8c5b700c 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -58,6 +58,8 @@ rustdoc-args = ["--cfg", "docsrs"]
@@ -23,7 +23,7 @@ index 72be2b0..1615654 100644
  android-activity = "0.6.0"
  ndk = { version = "0.9.0", default-features = false }
 diff --git a/build.rs b/build.rs
-index 6a4528b..e376b97 100644
+index 6a4528b3..e376b974 100644
 --- a/build.rs
 +++ b/build.rs
 @@ -7,13 +7,14 @@ fn main() {
@@ -42,8 +42,20 @@ index 6a4528b..e376b97 100644
          redox: { target_os = "redox" },
  
          // Native displays.
+diff --git a/src/event.rs b/src/event.rs
+index d7dd3159..5e162ec1 100644
+--- a/src/event.rs
++++ b/src/event.rs
+@@ -236,6 +236,7 @@ pub enum WindowEvent {
+     /// admitted after the reset follows it. This is a local input boundary, not an
+     /// acknowledgement from the input method or compositor. It is emitted even when no
+     /// preedit was visible, but not for unsupported, disallowed or failed resets.
++    #[cfg(not(feature = "no-ime-reset-completed"))]
+     ImeResetCompleted { request_id: u64 },
+ 
+     /// The cursor has moved on the window.
 diff --git a/src/keyboard.rs b/src/keyboard.rs
-index 7b406f0..ab0aa10 100644
+index 7b406f08..ab0aa10a 100644
 --- a/src/keyboard.rs
 +++ b/src/keyboard.rs
 @@ -97,11 +97,13 @@ pub enum NativeKeyCode {
@@ -106,11 +118,33 @@ index 7b406f0..ab0aa10 100644
          }
      }
  }
+diff --git a/src/platform/latin_layout.rs b/src/platform/latin_layout.rs
+index bf15b090..6fc53528 100644
+--- a/src/platform/latin_layout.rs
++++ b/src/platform/latin_layout.rs
+@@ -36,3 +36,16 @@ impl KeyEventExtLatinLayout for KeyEvent {
+         self.platform_specific.is_latin_layout
+     }
+ }
++
++#[cfg(ohos_platform)]
++impl KeyEventExtLatinLayout for KeyEvent {
++    #[inline]
++    fn latin_key(&self) -> Option<Key> {
++        None
++    }
++
++    #[inline]
++    fn is_latin_layout(&self) -> bool {
++        true
++    }
++}
 diff --git a/src/platform/mod.rs b/src/platform/mod.rs
-index 670016d..68138c0 100644
+index 670016dc..396e3435 100644
 --- a/src/platform/mod.rs
 +++ b/src/platform/mod.rs
-@@ -11,22 +11,63 @@ pub mod macos;
+@@ -10,16 +10,76 @@ pub mod ios;
+ pub mod macos;
  #[cfg(any(orbital_platform, docsrs))]
  pub mod orbital;
 -#[cfg(any(x11_platform, wayland_platform, docsrs))]
@@ -118,6 +152,9 @@ index 670016d..68138c0 100644
  pub mod startup_notify;
  #[cfg(any(wayland_platform, docsrs))]
  pub mod wayland;
++#[cfg(all(ohos_platform, feature = "wayland"))]
++#[path = "ohos_wayland_stub.rs"]
++pub mod wayland;
  #[cfg(any(web_platform, docsrs))]
  pub mod web;
  #[cfg(any(windows_platform, docsrs))]
@@ -161,13 +198,30 @@ index 670016d..68138c0 100644
 +            self
 +        }
 +    }
++
++    pub trait EventLoopBuilderExtX11 {
++        fn with_x11(&mut self) -> &mut Self;
++        fn with_any_thread(&mut self, any_thread: bool) -> &mut Self;
++    }
++
++    impl<T> EventLoopBuilderExtX11 for crate::event_loop::EventLoopBuilder<T> {
++        #[inline]
++        fn with_x11(&mut self) -> &mut Self {
++            self
++        }
++
++        #[inline]
++        fn with_any_thread(&mut self, _any_thread: bool) -> &mut Self {
++            self
++        }
++    }
 +}
 +#[cfg(any(ohos_platform, docsrs))]
 +pub mod ohos;
  
  #[cfg(any(
      windows_platform,
-     macos_platform,
+@@ -27,6 +87,7 @@ pub mod x11;
      android_platform,
      x11_platform,
      wayland_platform,
@@ -175,7 +229,7 @@ index 670016d..68138c0 100644
      docsrs,
  ))]
  pub mod run_on_demand;
-@@ -37,6 +78,7 @@ pub mod run_on_demand;
+@@ -37,6 +98,7 @@ pub mod run_on_demand;
      android_platform,
      x11_platform,
      wayland_platform,
@@ -183,7 +237,7 @@ index 670016d..68138c0 100644
      docsrs,
  ))]
  pub mod pump_events;
-@@ -51,7 +93,7 @@ pub mod pump_events;
+@@ -51,7 +113,7 @@ pub mod pump_events;
  ))]
  pub mod modifier_supplement;
  
@@ -192,31 +246,459 @@ index 670016d..68138c0 100644
  pub mod latin_layout;
  
  #[cfg(any(windows_platform, macos_platform, x11_platform, wayland_platform, docsrs))]
-diff --git a/src/platform/latin_layout.rs b/src/platform/latin_layout.rs
-index 1111111..2222222 100644
---- a/src/platform/latin_layout.rs
-+++ b/src/platform/latin_layout.rs
-@@ -34,5 +34,18 @@ impl KeyEventExtLatinLayout for KeyEvent {
-     #[inline]
-     fn is_latin_layout(&self) -> bool {
-         self.platform_specific.is_latin_layout
-     }
- }
+diff --git a/src/platform/ohos_wayland_stub.rs b/src/platform/ohos_wayland_stub.rs
+new file mode 100644
+index 00000000..abad02d7
+--- /dev/null
++++ b/src/platform/ohos_wayland_stub.rs
+@@ -0,0 +1,445 @@
++//! Minimal Wayland API stubs for OpenHarmony when crates enable `eframe`'s `wayland` feature.
 +
-+#[cfg(ohos_platform)]
-+impl KeyEventExtLatinLayout for KeyEvent {
++use std::ffi::c_void;
++use std::io::{self, ErrorKind};
++use std::ptr::NonNull;
++use std::sync::Arc;
++use std::time::Duration;
++
++use crate::event_loop::{ActiveEventLoop, EventLoop, EventLoopBuilder};
++use crate::monitor::MonitorHandle;
++use crate::window::{Window, WindowAttributes, WindowId};
++
++pub use crate::window::Theme;
++
++pub const DEFAULT_TOTAL_DEADLINE: Duration = Duration::from_secs(2);
++pub const MAX_TOTAL_DEADLINE: Duration = Duration::from_secs(60);
++pub const MAX_TRANSFER_BYTES: usize = 16 * 1024 * 1024;
++pub const DEFAULT_MAX_TRANSFER_BYTES: usize = MAX_TRANSFER_BYTES;
++pub const IMAGE_PNG_MIME: &str = "image/png";
++
++#[derive(Debug)]
++pub enum ClipboardError {
++    Absent,
++    NotOffered,
++    StaleSelfSource,
++    Interrupted,
++    TimedOut,
++    Unsupported,
++    Busy,
++    TooLarge,
++    InvalidInput,
++    Disconnected,
++    Backend(io::Error),
++}
++
++impl ClipboardError {
++    pub fn from_io(error: io::Error) -> Self {
++        match error.kind() {
++            ErrorKind::NotFound => Self::Absent,
++            ErrorKind::Interrupted => Self::Interrupted,
++            ErrorKind::TimedOut => Self::TimedOut,
++            ErrorKind::Unsupported => Self::Unsupported,
++            ErrorKind::WouldBlock => Self::Busy,
++            ErrorKind::InvalidInput => Self::InvalidInput,
++            ErrorKind::BrokenPipe => Self::Disconnected,
++            _ => Self::Backend(error),
++        }
++    }
++
++    pub fn io_kind(&self) -> ErrorKind {
++        match self {
++            Self::Absent | Self::NotOffered | Self::StaleSelfSource => ErrorKind::NotFound,
++            Self::Interrupted => ErrorKind::Interrupted,
++            Self::TimedOut => ErrorKind::TimedOut,
++            Self::Unsupported => ErrorKind::Unsupported,
++            Self::Busy => ErrorKind::WouldBlock,
++            Self::TooLarge | Self::InvalidInput => ErrorKind::InvalidInput,
++            Self::Disconnected => ErrorKind::BrokenPipe,
++            Self::Backend(err) => err.kind(),
++        }
++    }
++
++    pub fn into_io_error(self) -> io::Error {
++        match self {
++            Self::Backend(err) => err,
++            other => io::Error::new(other.io_kind(), other.to_string()),
++        }
++    }
++}
++
++impl std::fmt::Display for ClipboardError {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        match self {
++            Self::Backend(err) => err.fmt(f),
++            other => std::fmt::Debug::fmt(other, f),
++        }
++    }
++}
++
++impl std::error::Error for ClipboardError {
++    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
++        match self {
++            Self::Backend(err) => Some(err),
++            _ => None,
++        }
++    }
++}
++
++impl From<ClipboardError> for io::Error {
++    fn from(error: ClipboardError) -> Self {
++        error.into_io_error()
++    }
++}
++
++#[derive(Clone, Debug)]
++pub struct PngBytes(Vec<u8>);
++
++impl PngBytes {
++    pub fn admit(bytes: Vec<u8>) -> Result<Self, ClipboardError> {
++        if bytes.len() > MAX_TRANSFER_BYTES {
++            return Err(ClipboardError::TooLarge);
++        }
++        Ok(Self(bytes))
++    }
++
++    pub fn as_bytes(&self) -> &[u8] {
++        &self.0
++    }
++
++    pub fn len(&self) -> usize {
++        self.0.len()
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.0.is_empty()
++    }
++}
++
++#[derive(Debug)]
++pub struct PngBytesWriter {
++    buf: Vec<u8>,
++    max_bytes: usize,
++}
++
++impl PngBytesWriter {
++    pub fn new() -> Result<Self, ClipboardError> {
++        Self::with_limit(MAX_TRANSFER_BYTES)
++    }
++
++    pub fn with_limit(max_bytes: usize) -> Result<Self, ClipboardError> {
++        if max_bytes == 0 || max_bytes > MAX_TRANSFER_BYTES {
++            return Err(ClipboardError::InvalidInput);
++        }
++        Ok(Self { buf: Vec::new(), max_bytes })
++    }
++
++    pub fn len(&self) -> usize {
++        self.buf.len()
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.buf.is_empty()
++    }
++
++    pub fn max_bytes(&self) -> usize {
++        self.max_bytes
++    }
++
++    pub fn finish(self) -> Result<PngBytes, ClipboardError> {
++        Ok(PngBytes(self.buf))
++    }
++}
++
++impl io::Write for PngBytesWriter {
++    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
++        if self.buf.len().saturating_add(buffer.len()) > self.max_bytes {
++            return Err(io::Error::new(ErrorKind::InvalidInput, "PNG exceeds budget"));
++        }
++        self.buf.extend_from_slice(buffer);
++        Ok(buffer.len())
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
++
++#[derive(Clone, Debug)]
++pub enum ClipboardContent {
++    Text(Arc<str>),
++    ImagePng(PngBytes),
++}
++
++pub type TransferWaker = Arc<dyn Fn() + Send + Sync + 'static>;
++
++#[derive(Clone)]
++pub struct TransferOptions {
++    pub target_window: WindowId,
++    pub caller_generation: u64,
++    pub total_deadline: Duration,
++    pub max_bytes: usize,
++    pub completion_waker: TransferWaker,
++}
++
++impl TransferOptions {
++    pub fn new(target_window: WindowId, caller_generation: u64, completion_waker: TransferWaker) -> Self {
++        Self {
++            target_window,
++            caller_generation,
++            total_deadline: DEFAULT_TOTAL_DEADLINE,
++            max_bytes: DEFAULT_MAX_TRANSFER_BYTES,
++            completion_waker,
++        }
++    }
++
++    pub fn with_limits(mut self, total_deadline: Duration, max_bytes: usize) -> Self {
++        self.total_deadline = total_deadline;
++        self.max_bytes = max_bytes;
++        self
++    }
++}
++
++impl std::fmt::Debug for TransferOptions {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("TransferOptions")
++            .field("target_window", &self.target_window)
++            .field("caller_generation", &self.caller_generation)
++            .finish_non_exhaustive()
++    }
++}
++
++#[derive(Clone, Debug)]
++pub struct InputOriginToken;
++
++#[derive(Clone, Debug)]
++pub struct SelectionClaim {
++    pub target_window: WindowId,
++    pub caller_generation: u64,
++    pub trigger: InputOriginToken,
++}
++
++#[derive(Debug)]
++pub struct ImageClaimReservation {
++    target_window: WindowId,
++    caller_generation: u64,
++}
++
++impl ImageClaimReservation {
++    pub fn target_window(&self) -> WindowId {
++        self.target_window
++    }
++
++    pub fn caller_generation(&self) -> u64 {
++        self.caller_generation
++    }
++}
++
++#[derive(Debug)]
++pub struct TransferHandle(u64);
++
++impl TransferHandle {
++    pub fn try_take(&self) -> Option<io::Result<Arc<str>>> {
++        None
++    }
++
++    pub fn caller_generation(&self) -> u64 {
++        self.0
++    }
++
++    pub fn cancel(&self) {}
++}
++
++#[derive(Debug)]
++pub struct RegularTransferHandle(u64);
++
++impl RegularTransferHandle {
++    pub fn try_take(&self) -> Option<Result<ClipboardContent, ClipboardError>> {
++        None
++    }
++
++    pub fn caller_generation(&self) -> u64 {
++        self.0
++    }
++
++    pub fn cancel(&self) {}
++}
++
++#[derive(Clone, Debug)]
++pub struct Clipboard;
++
++fn unsupported_io() -> io::Error {
++    io::Error::new(ErrorKind::Unsupported, "wayland clipboard unavailable on OHOS")
++}
++
++impl Clipboard {
++    pub fn for_display(_display: NonNull<c_void>) -> Option<Self> {
++        None
++    }
++
++    pub fn load_text(&self) -> io::Result<String> {
++        Err(unsupported_io())
++    }
++
++    pub fn store_text(&self, _text: impl Into<String>) -> io::Result<()> {
++        Err(unsupported_io())
++    }
++
++    pub fn input_origin(&self, _target_window: WindowId) -> io::Result<InputOriginToken> {
++        Err(unsupported_io())
++    }
++
++    pub fn begin_load_text(&self, _options: TransferOptions) -> io::Result<TransferHandle> {
++        Err(unsupported_io())
++    }
++
++    pub fn begin_load_regular(&self, _options: TransferOptions) -> Result<RegularTransferHandle, ClipboardError> {
++        Err(ClipboardError::Unsupported)
++    }
++
++    pub fn claim_text(&self, _text: Arc<str>, _claim: SelectionClaim) -> io::Result<()> {
++        Err(unsupported_io())
++    }
++
++    pub fn reserve_image_claim(&self, _claim: SelectionClaim) -> Result<ImageClaimReservation, ClipboardError> {
++        Err(ClipboardError::Unsupported)
++    }
++
++    pub fn claim_reserved_image_png(&self, _png: PngBytes, _reservation: ImageClaimReservation) -> Result<(), ClipboardError> {
++        Err(ClipboardError::Unsupported)
++    }
++
++    pub fn invalidate_image_reservations(&self, _target_window: WindowId) -> Result<(), ClipboardError> {
++        Err(ClipboardError::Unsupported)
++    }
++
++    pub fn load_primary_text(&self) -> io::Result<String> {
++        Err(unsupported_io())
++    }
++
++    pub fn store_primary_text(&self, _text: impl Into<String>) -> io::Result<()> {
++        Err(unsupported_io())
++    }
++
++    pub fn begin_load_primary_text(&self, _options: TransferOptions) -> io::Result<TransferHandle> {
++        Err(unsupported_io())
++    }
++
++    pub fn claim_primary_text(&self, _text: Arc<str>, _claim: SelectionClaim) -> io::Result<()> {
++        Err(unsupported_io())
++    }
++}
++
++pub trait ActiveEventLoopExtWayland {
++    fn is_wayland(&self) -> bool;
++    fn clipboard(&self) -> Option<Clipboard>;
++}
++
++impl ActiveEventLoopExtWayland for ActiveEventLoop {
 +    #[inline]
-+    fn latin_key(&self) -> Option<Key> {
++    fn is_wayland(&self) -> bool {
++        false
++    }
++
++    #[inline]
++    fn clipboard(&self) -> Option<Clipboard> {
++        None
++    }
++}
++
++pub trait EventLoopExtWayland {
++    fn is_wayland(&self) -> bool;
++}
++
++impl<T: 'static> EventLoopExtWayland for EventLoop<T> {
++    #[inline]
++    fn is_wayland(&self) -> bool {
++        false
++    }
++}
++
++pub trait EventLoopBuilderExtWayland {
++    fn with_wayland(&mut self) -> &mut Self;
++    fn with_any_thread(&mut self, any_thread: bool) -> &mut Self;
++}
++
++impl<T> EventLoopBuilderExtWayland for EventLoopBuilder<T> {
++    #[inline]
++    fn with_wayland(&mut self) -> &mut Self {
++        self
++    }
++
++    #[inline]
++    fn with_any_thread(&mut self, _any_thread: bool) -> &mut Self {
++        self
++    }
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
++pub enum ImeTextChangeCause {
++    #[default]
++    InputMethod,
++    Other,
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
++pub struct ImeDeleteSurrounding {
++    pub before_bytes: usize,
++    pub after_bytes: usize,
++}
++
++pub trait WindowExtWayland {
++    fn xdg_toplevel(&self) -> Option<NonNull<c_void>>;
++    fn activate_with_token(&self, token: crate::window::ActivationToken) -> Result<(), crate::error::NotSupportedError>;
++    fn set_ime_surrounding_text(&self, text: &str, cursor: usize, anchor: usize) {
++        self.set_ime_surrounding_text_with_change_cause(text, cursor, anchor, ImeTextChangeCause::Other);
++    }
++    fn set_ime_surrounding_text_with_change_cause(&self, text: &str, cursor: usize, anchor: usize, cause: ImeTextChangeCause);
++    fn clear_ime_surrounding_text(&self);
++    fn take_ime_delete_surrounding(&self) -> Option<ImeDeleteSurrounding>;
++}
++
++impl WindowExtWayland for Window {
++    #[inline]
++    fn xdg_toplevel(&self) -> Option<NonNull<c_void>> {
 +        None
 +    }
 +
 +    #[inline]
-+    fn is_latin_layout(&self) -> bool {
-+        true
++    fn activate_with_token(&self, _token: crate::window::ActivationToken) -> Result<(), crate::error::NotSupportedError> {
++        Err(crate::error::NotSupportedError::new())
++    }
++
++    #[inline]
++    fn set_ime_surrounding_text_with_change_cause(&self, _text: &str, _cursor: usize, _anchor: usize, _cause: ImeTextChangeCause) {}
++
++    #[inline]
++    fn clear_ime_surrounding_text(&self) {}
++
++    #[inline]
++    fn take_ime_delete_surrounding(&self) -> Option<ImeDeleteSurrounding> {
++        None
++    }
++}
++
++pub trait WindowAttributesExtWayland {
++    fn with_name(self, general: impl Into<String>, instance: impl Into<String>) -> Self;
++}
++
++impl WindowAttributesExtWayland for WindowAttributes {
++    #[inline]
++    fn with_name(self, _general: impl Into<String>, _instance: impl Into<String>) -> Self {
++        self
++    }
++}
++
++pub trait MonitorHandleExtWayland {
++    fn native_id(&self) -> u32;
++}
++
++impl MonitorHandleExtWayland for MonitorHandle {
++    #[inline]
++    fn native_id(&self) -> u32 {
++        0
 +    }
 +}
 diff --git a/src/platform/startup_notify.rs b/src/platform/startup_notify.rs
-index 1111111..2222222 100644
+index 6fab284e..a55eefbf 100644
 --- a/src/platform/startup_notify.rs
 +++ b/src/platform/startup_notify.rs
 @@ -55,6 +55,7 @@ pub trait WindowAttributesExtStartupNotify {
@@ -256,7 +738,7 @@ index 1111111..2222222 100644
  impl WindowAttributesExtStartupNotify for WindowAttributes {
      fn with_activation_token(mut self, token: ActivationToken) -> Self {
          self.platform_specific.activation_token = Some(token);
-@@ -80,6 +97,13 @@ impl WindowAttributesExtStartupNotify for WindowAttributes {
+@@ -81,6 +98,13 @@ impl WindowAttributesExtStartupNotify for WindowAttributes {
      }
  }
  
@@ -271,7 +753,7 @@ index 1111111..2222222 100644
  ///
  /// This is wise to do before running child processes,
 diff --git a/src/platform_impl/mod.rs b/src/platform_impl/mod.rs
-index 3bfce68..dee8379 100644
+index 3bfce688..dee8379d 100644
 --- a/src/platform_impl/mod.rs
 +++ b/src/platform_impl/mod.rs
 @@ -15,6 +15,8 @@ mod orbital;
@@ -299,15 +781,3 @@ index 3bfce68..dee8379 100644
 +    not(ohos_platform),
  ))]
  compile_error!("The platform you're compiling for is not supported by winit");
-diff --git a/src/event.rs b/src/event.rs
-index 0000000..1111111 100644
---- a/src/event.rs
-+++ b/src/event.rs
-@@ -236,6 +236,7 @@ pub enum WindowEvent {
-     /// admitted after the reset follows it. This is a local input boundary, not an
-     /// acknowledgement from the input method or compositor. It is emitted even when no
-     /// preedit was visible, but not for unsupported, disallowed or failed resets.
-+    #[cfg(not(feature = "no-ime-reset-completed"))]
-     ImeResetCompleted { request_id: u64 },
- 
-     /// The cursor has moved on the window.

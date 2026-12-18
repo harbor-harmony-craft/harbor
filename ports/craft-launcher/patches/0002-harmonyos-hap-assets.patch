@@ -1,5 +1,5 @@
 diff --git a/crates/core/src/platform.rs b/crates/core/src/platform.rs
-index 8922443..347bb5c 100644
+index d2b7b7a3..a42bb1ea 100644
 --- a/crates/core/src/platform.rs
 +++ b/crates/core/src/platform.rs
 @@ -16,6 +16,8 @@ pub enum Os {
@@ -19,7 +19,7 @@ index 8922443..347bb5c 100644
          }
      }
  }
-@@ -65,6 +68,8 @@ pub enum PackageKind {
+@@ -67,6 +70,8 @@ pub enum PackageKind {
      Flatpak,
      /// Linux or FreeBSD tarball (`bin/<app>`, `share/…`).
      TarGz,
@@ -28,25 +28,25 @@ index 8922443..347bb5c 100644
  }
  
  impl PackageKind {
-@@ -79,6 +84,7 @@ impl PackageKind {
-             Self::ArchPkg => "Arch package (.pkg.tar.zst)",
+@@ -82,6 +87,7 @@ impl PackageKind {
+             Self::FreeBsdPkg => "FreeBSD package (.pkg)",
              Self::Flatpak => "Flatpak bundle",
              Self::TarGz => "Tarball (.tar.gz)",
 +            Self::Hap => "HarmonyOS package (.hap)",
          }
      }
  
-@@ -93,6 +99,7 @@ impl PackageKind {
-             Self::ArchPkg => ".pkg.tar.zst",
+@@ -97,6 +103,7 @@ impl PackageKind {
+             Self::FreeBsdPkg => ".pkg",
              Self::Flatpak => ".flatpak",
              Self::TarGz => ".tar.gz",
 +            Self::Hap => ".hap",
          }
      }
  }
-@@ -107,7 +114,9 @@ pub struct Platform {
+@@ -145,7 +152,9 @@ fn probe_macos_x86_host_arch(
  impl Platform {
-     /// The platform this binary was built for, or `None` for wasm and unsupported targets.
+     /// The native update platform, including Apple silicon when running through Rosetta, or `None` when the host CPU or platform cannot be identified.
      pub fn current() -> Option<Self> {
 -        let os = if cfg!(target_os = "windows") {
 +        let os = if cfg!(target_env = "ohos") {
@@ -55,16 +55,19 @@ index 8922443..347bb5c 100644
              Os::Windows
          } else if cfg!(target_os = "macos") {
              Os::MacOs
-@@ -135,6 +144,8 @@ impl Platform {
-     pub fn label(self) -> String {
-         match self.os {
-             Os::MacOs => "macOS".into(),
-+            // The HAP is one universal package, so the architecture adds nothing here.
-+            Os::HarmonyOs => "HarmonyOS".into(),
-             os => format!("{} {}", os.label(), self.arch.label()),
-         }
+@@ -182,7 +191,10 @@ impl Platform {
      }
-@@ -154,6 +165,8 @@ impl Platform {
+ 
+     pub fn label(self) -> String {
+-        format!("{} {}", self.os.label(), self.arch.label())
++        match self.os {
++            Os::HarmonyOs => "HarmonyOS".into(),
++            os => format!("{} {}", os.label(), self.arch.label()),
++        }
+     }
+ 
+     /// Asset platform tokens to try, best first. Windows on ARM and 64-bit Windows can fall back
+@@ -201,6 +213,8 @@ impl Platform {
              (Os::Linux, Arch::Riscv64) => &["linux-riscv64"],
              (Os::FreeBsd, Arch::X64) => &["freebsd-x86_64"],
              (Os::FreeBsd, Arch::Arm64) => &["freebsd-aarch64"],
@@ -73,32 +76,32 @@ index 8922443..347bb5c 100644
              (Os::Windows | Os::MacOs | Os::FreeBsd, _) | (Os::Linux, Arch::X86) => &[],
          }
      }
-@@ -165,6 +178,7 @@ impl Platform {
+@@ -212,6 +226,7 @@ impl Platform {
              Os::MacOs => &[PackageKind::Dmg],
              Os::Linux => &[PackageKind::AppImage, PackageKind::TarGz],
-             Os::FreeBsd => &[PackageKind::TarGz],
+             Os::FreeBsd => &[PackageKind::FreeBsdPkg, PackageKind::TarGz],
 +            Os::HarmonyOs => &[PackageKind::Hap],
          }
      }
  
-@@ -175,6 +189,7 @@ impl Platform {
+@@ -222,6 +237,7 @@ impl Platform {
              Os::MacOs => &[PackageKind::Dmg],
              Os::Linux => &[PackageKind::AppImage, PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::TarGz],
-             Os::FreeBsd => &[PackageKind::TarGz],
+             Os::FreeBsd => &[PackageKind::FreeBsdPkg, PackageKind::TarGz],
 +            Os::HarmonyOs => &[PackageKind::Hap],
          }
      }
  }
-@@ -214,7 +229,7 @@ fn strip_stem_prefix<'a>(base: &'a str, stem: &str, sep: char) -> Option<&'a str
+@@ -261,7 +277,7 @@ fn strip_stem_prefix<'a>(base: &'a str, stem: &str, sep: char) -> Option<&'a str
  /// Reads `<stem>-<version>-<os>-<arch>[-portable].<ext>` or Studio's `<Stem>_<version>_<arch>[_<locale>].<ext>`;
  /// `None` for checksums, zsync files, CLI and web bundles, or anything else.
  pub fn parse_asset_name(name: &str, stems: &[&str]) -> Option<AssetName> {
--    const KINDS: [PackageKind; 9] = [
-+    const KINDS: [PackageKind; 10] = [
+-    const KINDS: [PackageKind; 10] = [
++    const KINDS: [PackageKind; 11] = [
          PackageKind::PortableZip,
+         PackageKind::FreeBsdPkg,
          PackageKind::TarGz,
-         PackageKind::Msi,
-@@ -224,6 +239,7 @@ pub fn parse_asset_name(name: &str, stems: &[&str]) -> Option<AssetName> {
+@@ -272,6 +288,7 @@ pub fn parse_asset_name(name: &str, stems: &[&str]) -> Option<AssetName> {
          PackageKind::Rpm,
          PackageKind::ArchPkg,
          PackageKind::Flatpak,
@@ -106,7 +109,7 @@ index 8922443..347bb5c 100644
      ];
      let (kind, base) = KINDS.iter().find_map(|k| name.strip_suffix(k.suffix()).map(|b| (*k, b)))?;
      for stem in stems {
-@@ -525,4 +541,36 @@ mod tests {
+@@ -739,4 +756,36 @@ mod tests {
              assert_eq!(pick_asset(&arm_only_release, &["photocraft"], p_x64, &[kind]), None, "x86_64 must never match an aarch64 asset for {kind:?}");
          }
      }
@@ -144,7 +147,7 @@ index 8922443..347bb5c 100644
 +    }
  }
 diff --git a/crates/native/src/self_update.rs b/crates/native/src/self_update.rs
-index 17d7df5..668cbc7 100644
+index 17d7df55..668cbc7f 100644
 --- a/crates/native/src/self_update.rs
 +++ b/crates/native/src/self_update.rs
 @@ -54,21 +54,24 @@ fn to_update_release(release: &Release, repo: &str) -> craft_update::Release {
@@ -203,12 +206,12 @@ index 17d7df5..668cbc7 100644
  
  /// Finishes an update when this program was started as the update helper.
 diff --git a/crates/ui-egui/src/install_target.rs b/crates/ui-egui/src/install_target.rs
-index ca60644..d8c060e 100644
+index 7283bd39..207f15fc 100644
 --- a/crates/ui-egui/src/install_target.rs
 +++ b/crates/ui-egui/src/install_target.rs
 @@ -23,6 +23,7 @@ fn platform_kinds(os: Os) -> &'static [PackageKind] {
          Os::MacOs => &[PackageKind::Dmg],
-         Os::FreeBsd => &[PackageKind::TarGz],
+         Os::FreeBsd => &[PackageKind::FreeBsdPkg, PackageKind::TarGz],
          Os::Linux => &[],
 +        Os::HarmonyOs => &[PackageKind::Hap],
      }

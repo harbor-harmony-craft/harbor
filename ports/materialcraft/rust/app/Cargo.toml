@@ -21,7 +21,7 @@ serde_json = { workspace = true }
 ohos-hilog-binding = { workspace = true }
 eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host", default-features = false, features = ["wgpu"] }
 
-craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "b8c299587211efa43d6dc7891924670b997d75ed" }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "9a911790dd5b763e9f44b8998cc0332eb25446c4" }
 materialcraft-engine = { path = "../../../../upstream/materialcraft/crates/engine" }
 materialcraft-ui-egui = { path = "../../../../upstream/materialcraft/crates/ui-egui" }
 

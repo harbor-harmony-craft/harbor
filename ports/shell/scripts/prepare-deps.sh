@@ -12,6 +12,7 @@ ohos_winit_branch="feat-ohos-3x"
 ohos_winit_rev="a3b7acc155244ae2a8c66fdf9bbdeb403f52ff8d"
 ability_rev="c912c93d9a618f5a5b2e0c635bbe66604309c447"
 glutin_rev="20d1c103172aa4025f02cc94ca16a3169bea789c"
+nix_026_rev="08d8ba9fc3b5a0b9f6211bc286e6bf336b7c3463"
 i18n_rev="217f4130d7d3dbb21a160f23f6b0021918906cc0"
 
 mkdir -p "$deps"
@@ -106,9 +107,21 @@ apply_patch "$glutin_stage" "glutin-winit-ohos.patch"
 sync_tree "$glutin_stage" "$glutin"
 rm -rf "$glutin_stage"
 
+# --- nix 0.26.4 + OHOS musl-equivalent target_env guards (serialport) ---
+nix_026="$deps/nix-0.26-patched"
+nix_026_stage="$deps/.nix-0.26-stage"
+nix_026_upstream="$deps/nix-0.26-upstream"
+get_checkout "https://github.com/nix-rust/nix.git" "$nix_026_rev" "$nix_026_upstream" "nix 0.26.4"
+rm -rf "$nix_026_stage"
+cp -a "$nix_026_upstream" "$nix_026_stage"
+rm -rf "$nix_026_stage/.git"
+apply_patch "$nix_026_stage" "nix-0.26-ohos.patch"
+sync_tree "$nix_026_stage" "$nix_026"
+rm -rf "$nix_026_stage"
+
 # --- shared craft-i18n locales (if used by app builds) ---
 if [ ! -d "$deps/craft-i18n/locales" ]; then
   get_checkout "https://github.com/storytold/craft-i18n.git" "$i18n_rev" "$deps/craft-i18n" "craft-i18n"
 fi
 
-echo "ready: target/deps/{winit-merged,ability-patched,glutin-patched,craft-i18n}"
+echo "ready: target/deps/{winit-merged,ability-patched,glutin-patched,nix-0.26-patched,craft-i18n}"

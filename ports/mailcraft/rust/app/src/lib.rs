@@ -689,9 +689,9 @@ fn build_services(
                 mailcraft_net::autodiscover_hosts(&domain).map_err(|e| e.to_string())
             })
         })),
-        test_account: Some(Box::new(move |account, secret| {
+        test_account: Some(Box::new(move |account, secret, outgoing| {
             background(&test_ctx, "account check", move || {
-                mailcraft_net::test_account(&account, &secret).map_err(|e| e.said())
+                mailcraft_net::test_account_with(&account, &secret, outgoing.as_deref()).map_err(|e| e.said())
             })
         })),
         write_copy: Some(Box::new(move |path, mailbox| {
@@ -737,7 +737,7 @@ fn build_services(
                 })
             })
         })),
-        pictures: Some(Box::new(move |url| {
+        pictures: Some(Box::new(move |url, _keep| {
             background(&pictures_ctx, "picture", move || {
                 mailcraft_net::pictures::fetch(&url).map_err(|e| e.to_string())
             })

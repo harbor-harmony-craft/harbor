@@ -17,6 +17,7 @@ $ohosWinitBranch = 'feat-ohos-3x'                            # richerfu/winit: O
 $ohosWinitRev = 'a3b7acc155244ae2a8c66fdf9bbdeb403f52ff8d'   # pinned commit for deterministic patching
 $abilityRev = 'c912c93d9a618f5a5b2e0c635bbe66604309c447'     # openharmony-ability 0.3.0
 $glutinRev = '20d1c103172aa4025f02cc94ca16a3169bea789c'      # rust-windowing/glutin v0.32.3 (glutin-winit 0.5.0)
+$nix026Rev = '08d8ba9fc3b5a0b9f6211bc286e6bf336b7c3463'      # nix-rust/nix v0.26.4 (serialport -> nix ^0.26)
 
 function Get-Checkout([string]$url, [string]$rev, [string]$destination, [string]$label, [string]$branch = '') {
     if (Test-Path (Join-Path $destination '.git')) {
@@ -154,4 +155,16 @@ Apply-Patch $glutinStage 'glutin-winit-ohos.patch'
 Sync-Tree $glutinStage $glutin
 Remove-Item -Recurse -Force $glutinStage
 
-Write-Host 'ready: target/deps/{winit-merged,ability-patched,glutin-patched} (upstream + ports/shell/deps/patches)'
+# --- nix 0.26.4 + OHOS musl-equivalent target_env guards (serialport) --------------------------------
+$nix026 = Join-Path $deps 'nix-0.26-patched'
+$nix026Stage = Join-Path $deps '.nix-0.26-stage'
+$nix026Upstream = Join-Path $deps 'nix-0.26-upstream'
+Get-Checkout 'https://github.com/nix-rust/nix' $nix026Rev $nix026Upstream 'nix 0.26.4'
+if (Test-Path $nix026Stage) { Remove-Item -Recurse -Force $nix026Stage }
+Copy-Item -Recurse $nix026Upstream $nix026Stage
+Remove-Item -Recurse -Force (Join-Path $nix026Stage '.git') -ErrorAction SilentlyContinue
+Apply-Patch $nix026Stage 'nix-0.26-ohos.patch'
+Sync-Tree $nix026Stage $nix026
+Remove-Item -Recurse -Force $nix026Stage
+
+Write-Host 'ready: target/deps/{winit-merged,ability-patched,glutin-patched,nix-0.26-patched} (upstream + ports/shell/deps/patches)'

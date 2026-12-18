@@ -21,7 +21,7 @@ serde_json = { workspace = true }
 ohos-hilog-binding = { workspace = true }
 eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host" }
 
-craft = { git = "https://github.com/storytold/craft-libs", rev = "82ae5969349f2f70175011e01983eea32e4ae905", version = "0.1.0", default-features = false, features = [
+craft = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "0.1.0", default-features = false, features = [
     "ui",
     "dialogs",
     "platform",

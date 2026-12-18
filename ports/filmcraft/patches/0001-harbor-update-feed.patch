@@ -1,5 +1,5 @@
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index f4f948f33..912fe0ba4 100644
+index 35b8cb0d1..f3612758d 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
 @@ -82,6 +82,7 @@ mod shuttle;
@@ -11,23 +11,22 @@ index f4f948f33..912fe0ba4 100644
  pub mod widgets;
  
 diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
-index 65fd8726b..168eda3d7 100644
+index d02ee0859..80c48897c 100644
 --- a/crates/ui-egui/src/updates_ui.rs
 +++ b/crates/ui-egui/src/updates_ui.rs
-@@ -88,7 +88,7 @@ impl Default for Runtime {
+@@ -93,7 +93,7 @@ pub(crate) fn check_status(v: &Value) -> Result<crate::control_holds::Apply, Str
+ impl Default for Runtime {
      fn default() -> Self {
          Self {
-             #[cfg(not(target_arch = "wasm32"))]
--            updater: Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")),
-+            updater: apply_harbor_source(Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")), env!("CARGO_PKG_VERSION")),
-             #[cfg(not(target_arch = "wasm32"))]
+-            updater: Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")).with_translator(translate),
++            updater: apply_harbor_source(Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")).with_translator(translate), env!("CARGO_PKG_VERSION")),
              dialogs: DialogHost::new(),
-             #[cfg(not(target_arch = "wasm32"))]
-@@ -378,3 +378,37 @@ mod nightly_tests {
+             startup_check: false,
+             disabled: false,
+@@ -498,3 +498,37 @@ mod nightly_tests {
          assert!(super::check(&mut app).unwrap_err().contains("ArtCraft Launcher"));
      }
  }
-+
 +/// Optional platform update-check hook `(app_id, current_version) -> Result<Option<(tag, version, name, html_url, notes)>, String>`.
 +pub type HarborUpdateHook = fn(&str, &str) -> Result<Option<(String, String, String, String, String)>, String>;
 +
@@ -61,3 +60,4 @@ index 65fd8726b..168eda3d7 100644
 +        updater
 +    }
 +}
++

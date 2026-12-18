@@ -11,7 +11,7 @@ on:
         default: "all"
         type: string
       dry_run:
-        description: "Check for upstream updates and patch compatibility without committing or building"
+        description: "Check for upstream updates and patch compatibility without building or committing"
         required: false
         default: false
         type: boolean
@@ -24,28 +24,26 @@ permissions:
   contents: write
 
 jobs:
-  sync:
+  prepare:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     outputs:
-      updated_apps: ${{ steps.sync.outputs.updated_apps }}
-      has_updates: ${{ steps.sync.outputs.has_updates }}
+      matrix: ${{ steps.check.outputs.matrix }}
+      has_candidates: ${{ steps.check.outputs.has_candidates }}
+      skipped_json: ${{ steps.check.outputs.skipped_json }}
+      unchanged_count: ${{ steps.check.outputs.unchanged_count }}
     steps:
       - name: Checkout Harbor repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Check upstream submodules, verify patches, sync versions, and push
-        id: sync
+      - name: Check upstream submodules and patch compatibility
+        id: check
         env:
           INPUT_APPS: ${{ inputs.apps }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           python3 - <<'PY' > /tmp/sync_plan.txt
           import os, pathlib
@@ -67,8 +65,11 @@ jobs:
               print(app)
           PY
 
-          updated_list=()
-          conflicted_list=()
+          python3 - <<'PY' > /tmp/candidates_init.json
+          print("[]")
+          PY
+          cp /tmp/candidates_init.json /tmp/candidates.json
+          cp /tmp/candidates_init.json /tmp/skipped.json
           unchanged_count=0
 
           while IFS= read -r app; do
@@ -83,7 +84,13 @@ jobs:
             if ! git submodule update --remote "$sub"; then
               echo "::warning::Failed to fetch remote for $sub; keeping $old_sha"
               git -C "$sub" checkout --quiet "$old_sha" || true
-              conflicted_list+=("$app (fetch failed)")
+              python3 - "$app" "fetch failed" "${old_sha:0:8}" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path("/tmp/skipped.json")
+          data = json.loads(p.read_text())
+          data.append({"app": sys.argv[1], "reason": sys.argv[2], "sha": sys.argv[3]})
+          p.write_text(json.dumps(data))
+          PY
               continue
             fi
             new_sha="$(git -C "$sub" rev-parse HEAD)"
@@ -94,6 +101,7 @@ jobs:
             fi
 
             patch_ok=true
+            conflict_patch=""
             patch_dir="ports/$app/patches"
             if [ -d "$patch_dir" ]; then
               shopt -s nullglob
@@ -103,6 +111,7 @@ jobs:
                 if ! git -C "$sub" apply "$PWD/$patch_file"; then
                   echo "::warning::$app patch conflict on $patch_file against $new_sha; skipping update"
                   patch_ok=false
+                  conflict_patch="$(basename "$patch_file")"
                   break
                 fi
               done
@@ -110,59 +119,277 @@ jobs:
               git -C "$sub" clean -fd || true
             fi
 
+            git -C "$sub" checkout --quiet "$old_sha"
             if [ "$patch_ok" = "true" ]; then
-              updated_list+=("$app")
+              python3 - "$app" "$new_sha" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path("/tmp/candidates.json")
+          data = json.loads(p.read_text())
+          data.append({"app": sys.argv[1], "sha": sys.argv[2]})
+          p.write_text(json.dumps(data))
+          PY
             else
-              git -C "$sub" checkout --quiet "$old_sha"
-              conflicted_list+=("$app (patch conflict at ${new_sha:0:8})")
+              python3 - "$app" "patch conflict on ${conflict_patch}" "${new_sha:0:8}" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path("/tmp/skipped.json")
+          data = json.loads(p.read_text())
+          data.append({"app": sys.argv[1], "reason": sys.argv[2], "sha": sys.argv[3]})
+          p.write_text(json.dumps(data))
+          PY
             fi
           done < /tmp/sync_plan.txt
 
-          updated_csv=""
-          if [ "${#updated_list[@]}" -gt 0 ]; then
-            updated_csv="$(IFS=,; echo "${updated_list[*]}")"
-          fi
+          matrix_json="$(cat /tmp/candidates.json)"
+          skipped_json="$(cat /tmp/skipped.json)"
+          has_candidates="$(python3 - <<'PY'
+          import json, pathlib
+          print("true" if json.loads(pathlib.Path("/tmp/candidates.json").read_text()) else "false")
+          PY
+          )"
 
           {
-            echo "## Upstream Sync Summary"
-            echo ""
-            echo "- Unchanged submodules: **${unchanged_count}**"
-            if [ "${#updated_list[@]}" -gt 0 ]; then
-              echo "- Updated apps: \`${updated_csv}\`"
-            else
-              echo "- Updated apps: none"
-            fi
-            if [ "${#conflicted_list[@]}" -gt 0 ]; then
-              echo "- Skipped due to conflicts/errors:"
-              for c in "${conflicted_list[@]}"; do
-                echo "  - $c"
-              done
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "matrix=${matrix_json}"
+            echo "has_candidates=${has_candidates}"
+            echo "skipped_json=${skipped_json}"
+            echo "unchanged_count=${unchanged_count}"
+          } >> "$GITHUB_OUTPUT"
 
-          has_updates="false"
-          if [ -n "$updated_csv" ] && [ "${DRY_RUN:-false}" != "true" ]; then
-            python3 ports/shell/scripts/sync-versions.py --apps "$updated_csv"
-            for app in "${updated_list[@]}"; do
-              git add "upstream/$app"
-              [ -f "ports/$app/hap/AppScope/app.json5" ] && git add "ports/$app/hap/AppScope/app.json5"
-              [ -f "ports/$app/hap/entry/src/main/module.json5" ] && git add "ports/$app/hap/entry/src/main/module.json5"
-            done
-            if ! git diff --cached --quiet; then
-              git commit -m "chore: sync upstream updates ($updated_csv)"
+          if [ "${DRY_RUN:-false}" = "true" ] || [ "$has_candidates" != "true" ]; then
+            python3 - "$unchanged_count" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib, sys
+          unchanged = sys.argv[1]
+          candidates = json.loads(pathlib.Path("/tmp/candidates.json").read_text())
+          skipped = json.loads(pathlib.Path("/tmp/skipped.json").read_text())
+          print("## Upstream Sync Check Summary\n")
+          print(f"- Unchanged submodules: **{unchanged}**")
+          if candidates:
+              print("- Candidate updates (not built/committed due to dry_run):")
+              for c in candidates:
+                  print(f"  - `{c['app']}` ({c['sha'][:8]})")
+          else:
+              print("- Candidate updates: none")
+          if skipped:
+              print("- Skipped due to conflicts/errors:")
+              for s in skipped:
+                  print(f"  - `{s['app']}`: {s['reason']} at `{s['sha']}`")
+          PY
+          fi
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.has_candidates == 'true' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        item: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Checkout Harbor repository
+        uses: actions/checkout@v4
+
+      - name: Initialize and checkout target commit for ${{ matrix.item.app }}
+        shell: bash
+        run: |
+          app="${{ matrix.item.app }}"
+          sha="${{ matrix.item.sha }}"
+          git submodule update --init "upstream/$app"
+          git -C "upstream/$app" fetch --depth=1 origin "$sha" || git -C "upstream/$app" fetch origin
+          git -C "upstream/$app" checkout --detach "$sha"
+
+      - name: Install native build utilities
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build rsync
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ports/${{ matrix.item.app }}/rust
+          prefix-key: v1-${{ matrix.item.app }}
+
+      - name: Set up HarmonyOS Command Line Tools
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: "26.0.0.821"
+          cache: true
+
+      - name: Prepare patched OHOS crates and i18n
+        shell: bash
+        run: bash ports/shell/scripts/prepare-deps.sh
+
+      - name: Sync port versions and Rust dependencies
+        shell: bash
+        run: |
+          python3 ports/shell/scripts/sync-versions.py --apps "${{ matrix.item.app }}"
+          python3 ports/shell/scripts/sync-rust-deps.py --apps "${{ matrix.item.app }}" --sync-lock
+
+      - name: Build unsigned arm64 HAP
+        shell: bash
+        env:
+          HARBOR_FEED_URL: https://github.com/${{ github.repository }}/releases/download/harbor-feed/harbor-feed.json
+        run: bash ports/shell/scripts/build-port.sh "${{ matrix.item.app }}" --out-dir dist
+
+      - name: Stage verified port metadata
+        shell: bash
+        run: |
+          app="${{ matrix.item.app }}"
+          stage="sync-meta/$app"
+          mkdir -p "$stage"
+          printf '%s\n' "${{ matrix.item.sha }}" > "$stage/sha.txt"
+          for rel in \
+            "ports/$app/hap/AppScope/app.json5" \
+            "ports/$app/hap/entry/src/main/module.json5" \
+            "ports/$app/rust/Cargo.toml" \
+            "ports/$app/rust/app/Cargo.toml" \
+            "ports/$app/rust/Cargo.lock"; do
+            if [ -f "$rel" ]; then
+              mkdir -p "$stage/$(dirname "$rel")"
+              cp -f "$rel" "$stage/$rel"
+            fi
+          done
+
+      - name: Upload HAP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hap-${{ matrix.item.app }}
+          path: dist/*.hap
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload verified sync metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: sync-meta-${{ matrix.item.app }}
+          path: sync-meta/${{ matrix.item.app }}
+          if-no-files-found: error
+          retention-days: 7
+
+  commit-and-publish:
+    needs: [prepare, build]
+    if: ${{ !cancelled() && needs.prepare.outputs.has_candidates == 'true' && inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Harbor repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download verified sync metadata
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: sync-meta-*
+          path: sync-meta
+          merge-multiple: false
+
+      - name: Download built HAPs
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: hap-*
+          path: new-haps
+          merge-multiple: true
+
+      - name: Commit verified port updates and push to main
+        id: commit
+        env:
+          MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
+          SKIPPED_JSON: ${{ needs.prepare.outputs.skipped_json }}
+          UNCHANGED_COUNT: ${{ needs.prepare.outputs.unchanged_count }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          python3 - <<'PY' > /tmp/sync_apply.env
+          import json, os, pathlib, shutil, subprocess
+
+          candidates = json.loads(os.environ["MATRIX_JSON"])
+          passed = []
+          failed = []
+          for item in candidates:
+              app = item["app"]
+              meta_dir = pathlib.Path("sync-meta") / f"sync-meta-{app}"
+              sha_file = meta_dir / "sha.txt"
+              if not sha_file.is_file():
+                  failed.append(app)
+                  continue
+              sha = sha_file.read_text(encoding="utf-8").strip()
+              subprocess.check_call(["git", "update-index", "--cacheinfo", f"160000,{sha},upstream/{app}"])
+              src_ports = meta_dir / "ports" / app
+              if src_ports.is_dir():
+                  for rel in (
+                      "hap/AppScope/app.json5",
+                      "hap/entry/src/main/module.json5",
+                      "rust/Cargo.toml",
+                      "rust/app/Cargo.toml",
+                      "rust/Cargo.lock",
+                  ):
+                      s = src_ports / rel
+                      if s.is_file():
+                          d = pathlib.Path("ports") / app / rel
+                          d.parent.mkdir(parents=True, exist_ok=True)
+                          shutil.copy2(s, d)
+                          subprocess.check_call(["git", "add", str(d)])
+              passed.append(app)
+
+          print(f"PASSED_CSV={','.join(passed)}")
+          print(f"FAILED_CSV={','.join(failed)}")
+          PY
+
+          # shellcheck disable=SC1091
+          source /tmp/sync_apply.env
+
+          if [ -n "$PASSED_CSV" ] && ! git diff --cached --quiet; then
+            git commit -m "chore: sync upstream updates ($PASSED_CSV)"
+            if ! git push origin HEAD:main; then
+              git fetch origin main
+              git pull --rebase --autostash origin main
               git push origin HEAD:main
-              has_updates="true"
             fi
           fi
 
-          echo "updated_apps=$updated_csv" >> "$GITHUB_OUTPUT"
-          echo "has_updates=$has_updates" >> "$GITHUB_OUTPUT"
+          python3 - "$PASSED_CSV" "$FAILED_CSV" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os, sys
+          passed = [x for x in sys.argv[1].split(",") if x]
+          failed = [x for x in sys.argv[2].split(",") if x]
+          skipped = json.loads(os.environ.get("SKIPPED_JSON", "[]"))
+          unchanged = os.environ.get("UNCHANGED_COUNT", "0")
 
-  build:
-    needs: sync
-    if: needs.sync.outputs.has_updates == 'true'
-    uses: ./.github/workflows/build-haps.yml
-    with:
-      apps: ${{ needs.sync.outputs.updated_apps }}
-      update_submodules: false
-    secrets: inherit
+          print("## Upstream Sync Summary\n")
+          print(f"- Unchanged submodules: **{unchanged}**")
+          if passed:
+              print(f"- Synced & built OK ({len(passed)}): `{','.join(passed)}`")
+          else:
+              print("- Synced & built OK: none")
+          if failed:
+              print(f"- Build failed (held back from `main`, {len(failed)}): `{','.join(failed)}`")
+          if skipped:
+              print(f"- Skipped due to patch conflicts / fetch errors ({len(skipped)}):")
+              for s in skipped:
+                  print(f"  - `{s['app']}`: {s['reason']} at `{s['sha']}`")
+          PY
+
+      - name: Initialize craft-launcher submodule for feed tool
+        shell: bash
+        run: git submodule update --init upstream/craft-launcher
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Publish updated HAPs to harbor-feed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: bash ports/shell/scripts/publish-feed.sh new-haps

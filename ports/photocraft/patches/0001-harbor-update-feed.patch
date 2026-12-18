@@ -1,8 +1,8 @@
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index d6853c0eb..379097a7c 100644
+index dda8723d9a..18bf1e4291 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -70,6 +70,7 @@ pub mod theme;
+@@ -73,6 +73,7 @@ pub mod theme;
  pub mod tone;
  pub(crate) mod tool_memory;
  pub mod updates_ui;
@@ -10,24 +10,11 @@ index d6853c0eb..379097a7c 100644
  #[cfg(not(target_arch = "wasm32"))]
  pub mod warm;
  
-diff --git a/crates/ui-egui/src/menus/state.rs b/crates/ui-egui/src/menus/state.rs
-index b1ce2951d..3a7aaf9f2 100644
---- a/crates/ui-egui/src/menus/state.rs
-+++ b/crates/ui-egui/src/menus/state.rs
-@@ -123,7 +123,7 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {
-         | "window.panel.closeOthers"
-         | "window.panel.minimize"
-         | "window.panel.iconic" => !app.workspaces.set.locked,
--        "file.open" | "file.exit" | "file.clearRecent" | "file.removeRecent" | "help.about" | "help.systemInfo" | "edit.search" => true,
-+        "file.open" | "file.exit" | "file.clearRecent" | "file.removeRecent" | "help.about" | "help.checkForUpdates" | "help.systemInfo" | "edit.search" => true,
-         i if i.starts_with("file.openRecent.") => true,
-         i if i.starts_with(DOCUMENT_ITEM) => true,
-         i if crate::links::url_for(i).is_some() => true,
 diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
-index 35ff60bda..fe6f05f83 100644
+index b4c5c1cc67..fea2335a48 100644
 --- a/crates/ui-egui/src/updates_ui.rs
 +++ b/crates/ui-egui/src/updates_ui.rs
-@@ -27,7 +27,10 @@ impl Default for Runtime {
+@@ -41,7 +41,10 @@ impl Default for Runtime {
          Self {
              #[cfg(not(target_arch = "wasm32"))]
              updater: stable_updater(crate::os_window::selected_identity(), || {
@@ -39,11 +26,10 @@ index 35ff60bda..fe6f05f83 100644
              }),
              #[cfg(not(target_arch = "wasm32"))]
              result_dialog: None,
-@@ -263,3 +266,37 @@ mod profile_tests {
+@@ -285,3 +288,37 @@ mod profile_tests {
          assert_eq!(calls.get(), 1);
      }
  }
-+
 +/// Optional platform update-check hook `(app_id, current_version) -> Result<Option<(tag, version, name, html_url, notes)>, String>`.
 +pub type HarborUpdateHook = fn(&str, &str) -> Result<Option<(String, String, String, String, String)>, String>;
 +
@@ -77,3 +63,4 @@ index 35ff60bda..fe6f05f83 100644
 +        updater
 +    }
 +}
++

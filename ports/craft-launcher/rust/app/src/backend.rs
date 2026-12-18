@@ -1045,10 +1045,15 @@ impl Backend for HarmonyBackend {
             Command::UpdateLauncher
             | Command::DownloadOrder(_)
             | Command::Replace { .. }
+            | Command::InstallOffer { .. }
+            | Command::InstallChosen { .. }
+            | Command::Move { .. }
+            | Command::FetchDownloadCounts
             | Command::CreateDesktopShortcut { .. }
             | Command::McpState
             | Command::McpSetAgents { .. }
             | Command::McpSetClient { .. }
+            | Command::McpSetAccess { .. }
             | Command::McpRestartClient { .. } => {}
         }
     }

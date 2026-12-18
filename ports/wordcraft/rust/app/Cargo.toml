@@ -22,7 +22,7 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 ohos-hilog-binding = { workspace = true }
 eframe-ohos-host = { path = "../../../shell/crates/eframe-ohos-host" }
 
-craft = { git = "https://github.com/storytold/craft-libs", rev = "5299d8d97dc04648dff735d1bd6f60bd18f10b35", version = "=0.1.0", default-features = false, features = [
+craft = { git = "https://github.com/storytold/craft-libs", rev = "823197fcff9ec689f6e09abca9d6976f64f06f84", version = "=0.1.0", default-features = false, features = [
     "ui",
     "dialogs",
     "platform",

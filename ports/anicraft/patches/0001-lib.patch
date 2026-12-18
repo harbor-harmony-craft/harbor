@@ -1,6 +1,8 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index dee5e692..1e75290a 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -81,7 +81,7 @@ i_overlay = { version = "9.2", default-features = false }
+@@ -82,7 +82,7 @@ i_overlay = { version = "9.2", default-features = false }
  # wgpu is the primary renderer; glow (OpenGL) is the fallback for GPUs/VMs where wgpu fails.
  # Default features off: we skip `links` (opening web links pulls in url/idna/ICU Unicode
  # tables we don't use) and the web-only screen-reader shim. Same set as PhotoCraft, plus glow.
@@ -9,7 +11,7 @@
  # Native file dialogs: Windows common dialogs, macOS NSOpenPanel, Linux XDG desktop portal.
  rfd = "0.17"
  # Lists and loads the OS's installed fonts for Preferences › Appearance (MIT).
-@@ -123,6 +123,10 @@ sound-output = ["dep:cpal"]
+@@ -124,6 +124,10 @@ sound-output = ["dep:cpal"]
  # `--no-default-features --features sound-output` for a CPU-only shell.
  gpu-stage = ["dep:anicraft-gpu"]
  
@@ -20,9 +22,13 @@
  [[bin]]
  name = "anicraft"
  path = "src/main.rs"
+diff --git a/src/main.rs b/src/main.rs
+index ada20350..f5b68876 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -22,9 +22,9 @@
+@@ -20,11 +20,11 @@
+ 
+ // First, so its `tr!` macros are in scope in every module after it.
  #[macro_use]
 -mod i18n;
 +pub mod i18n;
@@ -34,7 +40,7 @@
  mod audio_keys;
  mod autosave;
  mod brush_panel;
-@@ -78,7 +78,7 @@
+@@ -80,7 +80,7 @@
  mod motion_path;
  mod onion;
  mod pathtools;
@@ -43,12 +49,12 @@
  mod plugin_export_ui;
  #[cfg(test)]
  mod plugin_fixture_tests;
-@@ -88,7 +88,7 @@
+@@ -90,7 +90,7 @@
  mod macros_ui_tests;
  mod macros_ui;
  mod plugins_ui;
 -mod prefs;
 +pub mod prefs;
+ mod tool_flyouts;
  #[cfg(not(target_arch = "wasm32"))]
  mod process_identity;
- #[cfg(not(target_arch = "wasm32"))]

@@ -174,6 +174,7 @@ impl OhosFiles {
                                 path: Some(PathBuf::from(&name)),
                                 name,
                                 bytes: Some(Arc::from(bytes)),
+                                handle: None,
                             });
                         }
                     }
@@ -720,7 +721,7 @@ fn openharmony_app(app: openharmony_ability::OpenHarmonyApp) {
         );
         let (intake, sender) = FileIntake::new(Wake::new(wake));
         let region = wordcraft_ui_egui::i18n::system_region();
-        let doc = wordcraft_engine::blank_document(&region);
+        let doc = wordcraft_engine::doc::Document::new();
         let mut session = Session::new(doc);
         session.system_region = region;
         let spool = Spool::with_backend(host_obj.jobs_shared().clone(), Arc::new(OhosPrintBackend));

@@ -1,17 +1,17 @@
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 45372e123..245afc9bc 100644
+index 84f0d69f4..b5f7ebaa1 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -54,6 +54,7 @@ pub mod taskbar;
+@@ -55,6 +55,7 @@ pub mod taskbar;
  pub mod theme;
  pub mod toolbar;
  pub mod updates_ui;
 +pub use updates_ui::set_harbor_update_hook;
  pub mod widgets;
+ pub mod windowing;
  
- use std::collections::HashMap;
 diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
-index 1b28a6cfa..1b0f7333f 100644
+index 1b28a6cfa..147cc500b 100644
 --- a/crates/ui-egui/src/updates_ui.rs
 +++ b/crates/ui-egui/src/updates_ui.rs
 @@ -42,7 +42,7 @@ impl Default for Runtime {
@@ -27,7 +27,6 @@ index 1b28a6cfa..1b0f7333f 100644
          assert!(!dialogs.is_open::<UpdateCheckDialog>());
      }
  }
-+
 +/// Optional platform update-check hook `(app_id, current_version) -> Result<Option<(tag, version, name, html_url, notes)>, String>`.
 +pub type HarborUpdateHook = fn(&str, &str) -> Result<Option<(String, String, String, String, String)>, String>;
 +
@@ -61,4 +60,4 @@ index 1b28a6cfa..1b0f7333f 100644
 +        updater
 +    }
 +}
-\ No newline at end of file
++

@@ -7,13 +7,13 @@ use std::sync::{Arc, Mutex};
 
 use craft::host::target::ShellInfo;
 use craft::host::{
-    FileError, Files, Host, PickId, PickKind, PickRequest, Picked, Wake, WriteIntent,
+    FileError, Files, Host, PendingPick, PickId, PickKind, PickRequest, Picked, Wake, WriteIntent,
 };
 use craft::i18n::Han;
 use craft::platform::clipboard::{
     Clipboard, ClipboardBackend, ClipboardError, ClipboardImage, Flavor, HTML, TEXT,
 };
-use craft::platform::open::{DropTarget, DroppedFile, FileIntake, IntakeSender};
+use craft::platform::open::{DroppedFile, FileIntake, IntakeSender};
 use craft::ui::InstallSpec;
 use craft::ui::fonts::{FontCandidates, SystemCandidates};
 use craft::ui::runtime::env::SystemReader;
@@ -140,6 +140,7 @@ impl OhosFiles {
                                 path: Some(path),
                                 name,
                                 bytes: Some(Arc::from(bytes)),
+                                handle: None,
                             });
                         }
                     }
@@ -155,7 +156,7 @@ impl OhosFiles {
                 }
             }
             if !dropped.is_empty() {
-                intake.dropped(dropped, DropTarget::Elsewhere);
+                intake.dropped(dropped);
             }
         }
         if let Ok(mut q) = host::inbox().lock() {
@@ -245,8 +246,8 @@ impl Files for OhosFiles {
         }
     }
 
-    fn pick_pending(&self) -> bool {
-        false
+    fn pending_pick(&self) -> Option<PendingPick> {
+        None
     }
 
     fn read(&self, path: &Path) -> Result<Vec<u8>, FileError> {

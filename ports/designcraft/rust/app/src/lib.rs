@@ -38,6 +38,7 @@ impl DesignCraftHost {
                             purpose: req.purpose.clone(),
                             target: req.target,
                             wanted: req.wanted.clone(),
+                            batch: req.batch,
                         },
                         name,
                         bytes,

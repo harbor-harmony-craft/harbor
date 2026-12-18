@@ -1,8 +1,8 @@
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 9242daec..d1b55a87 100644
+index 76ddb151..8aae07dc 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -68,6 +68,8 @@ pub mod preferences;
+@@ -81,6 +81,8 @@ pub mod preferences;
  mod template_card;
  #[cfg(not(target_arch = "wasm32"))]
  pub mod updates_ui;
@@ -12,7 +12,7 @@ index 9242daec..d1b55a87 100644
  mod value_editor;
  mod view_lettering; // P3(views-w9): vw.A2
 diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
-index 3a0ed9a5..15dca8cd 100644
+index 3a0ed9a5..e56b48c4 100644
 --- a/crates/ui-egui/src/updates_ui.rs
 +++ b/crates/ui-egui/src/updates_ui.rs
 @@ -22,7 +22,7 @@ pub(crate) struct Runtime {
@@ -28,7 +28,6 @@ index 3a0ed9a5..15dca8cd 100644
  #[cfg(test)]
  #[path = "updates_ui.test.rs"]
  mod tests;
-+
 +/// Optional platform update-check hook `(app_id, current_version) -> Result<Option<(tag, version, name, html_url, notes)>, String>`.
 +pub type HarborUpdateHook = fn(&str, &str) -> Result<Option<(String, String, String, String, String)>, String>;
 +
@@ -62,4 +61,4 @@ index 3a0ed9a5..15dca8cd 100644
 +        updater
 +    }
 +}
-\ No newline at end of file
++
