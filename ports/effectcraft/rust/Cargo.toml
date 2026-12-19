@@ -24,9 +24,9 @@ winit = { path = "../../../target/deps/winit-merged" }
 winit = { path = "../../../target/deps/winit-merged" }
 glutin = { path = "../../../target/deps/glutin-patched/glutin" }
 glutin-winit = { path = "../../../target/deps/glutin-patched/glutin-winit" }
-hayro-syntax = { version = "=0.7.2", git = "https://github.com/storytold/craft-libs", rev = "96d844229469f2d40ee567162f3179991e3bcd5c" }
-hayro-jbig2 = { version = "=0.3.0", git = "https://github.com/storytold/craft-libs", rev = "96d844229469f2d40ee567162f3179991e3bcd5c" }
-linesweeper = { version = "=0.5.0", git = "https://github.com/storytold/craft-libs", rev = "96d844229469f2d40ee567162f3179991e3bcd5c" }
+hayro-syntax = { version = "=0.7.2", git = "https://github.com/storytold/craft-libs", rev = "a754ce614e68eaa6f767c8ede383085666f89264" }
+hayro-jbig2 = { version = "=0.3.0", git = "https://github.com/storytold/craft-libs", rev = "a754ce614e68eaa6f767c8ede383085666f89264" }
+linesweeper = { version = "=0.5.0", git = "https://github.com/storytold/craft-libs", rev = "a754ce614e68eaa6f767c8ede383085666f89264" }
 ecolor = { git = "https://github.com/storytold/egui.git", rev = "dab3e05b3ee4636814834c5d846e12ebcf133dc6" }
 emath = { git = "https://github.com/storytold/egui.git", rev = "dab3e05b3ee4636814834c5d846e12ebcf133dc6" }
 epaint = { git = "https://github.com/storytold/egui.git", rev = "dab3e05b3ee4636814834c5d846e12ebcf133dc6" }
