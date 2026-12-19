@@ -3939,6 +3939,7 @@ dependencies = [
  "craft-gpu-device",
  "craft-texture",
  "half",
+ "image",
  "log",
  "materialcraft-core",
  "materialcraft-geom",
