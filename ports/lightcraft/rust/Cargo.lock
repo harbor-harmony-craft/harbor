@@ -5023,8 +5023,10 @@ dependencies = [
  "lightcraft-inpaint",
  "lightcraft-raster",
  "lightcraft-raw",
+ "miniz_oxide 0.9.1",
  "rayon",
  "serde",
+ "sha2 0.11.3",
 ]
 
 [[package]]

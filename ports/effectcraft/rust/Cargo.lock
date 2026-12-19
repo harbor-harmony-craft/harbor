@@ -2538,6 +2538,7 @@ dependencies = [
  "half",
  "image",
  "kurbo",
+ "libc",
  "log",
  "memory-stats",
  "rayon",
@@ -2548,6 +2549,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "web-time",
+ "winapi-util",
 ]
 
 [[package]]

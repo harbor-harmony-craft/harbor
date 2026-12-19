@@ -2449,6 +2449,7 @@ dependencies = [
  "mailcraft-names",
  "mailcraft-proto",
  "mailcraft-time",
+ "mailcraft-vcard",
  "quick-xml 0.42.0",
  "ring",
  "rustls",
