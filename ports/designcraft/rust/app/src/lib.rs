@@ -34,12 +34,7 @@ impl DesignCraftHost {
             for d in deliveries {
                 if let host::OpenDelivery::File { name, bytes, .. } = d {
                     batch.push(ImportedFile {
-                        request: ImportRequest {
-                            purpose: req.purpose.clone(),
-                            target: req.target,
-                            wanted: req.wanted.clone(),
-                            batch: req.batch,
-                        },
+                        request: req.clone(),
                         name,
                         bytes,
                     });
@@ -154,7 +149,7 @@ pub fn openharmony_app(ability: openharmony_ability::OpenHarmonyApp) {
             })),
             inbox: Some(inbox.clone()),
             clipboard_text: Some(Box::new(host::clipboard::get_text)),
-            clipboard_image: Some(Box::new(|| {
+            clipboard_image: Some(Box::new(|_wait| {
                 host::clipboard::get_image().map(|img| ClipboardImage::Pixels {
                     width: img.width,
                     height: img.height,

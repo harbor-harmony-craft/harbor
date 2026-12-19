@@ -454,7 +454,7 @@ fn openharmony_app(app: openharmony_ability::OpenHarmonyApp) {
 
         let session = Session::new();
         let mut photo_app = PhotocraftApp::with_context(ctx.clone(), session, services);
-        photo_app.open_suite(&ctx);
+        photo_app.open_suite(&ctx, pref_dir.as_deref());
         photo_app.background_jobs = true;
 
         // Wire PhotoCraft's wgpu GPU canvas & compositor so HarmonyOS renders on the hardware GPU

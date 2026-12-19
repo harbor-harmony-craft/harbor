@@ -17,25 +17,58 @@ i18n_rev="217f4130d7d3dbb21a160f23f6b0021918906cc0"
 
 mkdir -p "$deps"
 
+git_retry() {
+  local max_attempts=4
+  local attempt=1
+  local delay=5
+  until GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 "$@"; do
+    if [ "$attempt" -ge "$max_attempts" ]; then
+      echo "command failed after ${attempt} attempts: $*" >&2
+      return 1
+    fi
+    echo "attempt ${attempt}/${max_attempts} failed; retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay + 5))
+  done
+}
+
 get_checkout() {
   local url="$1" rev="$2" dest="$3" label="$4" branch="${5:-}"
   if [ -d "$dest/.git" ]; then
     local head
     head="$(git -C "$dest" rev-parse HEAD 2>/dev/null || true)"
     if [ "$head" != "$rev" ]; then
-      git -C "$dest" fetch --quiet origin 2>/dev/null || true
+      git_retry git -C "$dest" fetch --quiet origin || true
       git -C "$dest" checkout --quiet "$rev"
     fi
     echo "$label ready at $dest ($rev)"
     return
   fi
-  rm -rf "$dest"
   echo "cloning $label ($rev)"
-  if [ -n "$branch" ]; then
-    git clone --quiet --branch "$branch" "$url" "$dest"
-  else
-    git clone --quiet "$url" "$dest"
-  fi
+  local max_attempts=4
+  local attempt=1
+  local delay=5
+  while true; do
+    rm -rf "$dest"
+    if [ -n "$branch" ]; then
+      if GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 git clone --quiet --branch "$branch" "$url" "$dest"; then
+        break
+      fi
+    else
+      if GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 git clone --quiet "$url" "$dest"; then
+        break
+      fi
+    fi
+    if [ "$attempt" -ge "$max_attempts" ]; then
+      echo "failed to clone $label from $url after ${attempt} attempts" >&2
+      return 1
+    fi
+    echo "clone attempt ${attempt}/${max_attempts} for $label failed; retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay + 5))
+  done
   git -C "$dest" checkout --quiet "$rev"
 }
 
