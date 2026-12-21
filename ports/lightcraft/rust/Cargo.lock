@@ -4753,6 +4753,7 @@ dependencies = [
  "lightcraft-develop",
  "lightcraft-meta",
  "lightcraft-raw",
+ "lightcraft-wincolor",
  "log",
  "serde",
  "serde_json",
@@ -5120,6 +5121,13 @@ dependencies = [
  "serde_json",
  "toml",
  "web-time",
+]
+
+[[package]]
+name = "lightcraft-wincolor"
+version = "0.23.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
