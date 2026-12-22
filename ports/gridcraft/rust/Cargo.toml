@@ -41,3 +41,5 @@ egui_system_font_provider = { git = "https://github.com/storytold/egui.git", rev
 eframe = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
 egui_demo_lib = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
 egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+hayro-syntax = { version = "=0.7.2", git = "https://github.com/storytold/craft-libs", rev = "d525cf04982a102cd219b437c96f4823b831d436" }
+hayro-jbig2 = { version = "=0.3.0", git = "https://github.com/storytold/craft-libs", rev = "d525cf04982a102cd219b437c96f4823b831d436" }
