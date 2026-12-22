@@ -22,16 +22,16 @@ winit = { path = "../../../target/deps/winit-merged" }
 
 [patch.crates-io]
 winit = { path = "../../../target/deps/winit-merged" }
-krilla = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
-hayro = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
-hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
-hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
-hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
-hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
-hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
-linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
-vello_common = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
-vello_cpu = { git = "https://github.com/storytold/craft-libs", rev = "16560b943fe4c25693974823ec48ad9d7c915bdd" }
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
+hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
+hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
+linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
+vello_common = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
+vello_cpu = { git = "https://github.com/storytold/craft-libs", rev = "1ae890335f453554f3c46e4f72fcb28c0ac8bb8e" }
 ecolor = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
 emath = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
 epaint = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
