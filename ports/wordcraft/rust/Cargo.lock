@@ -8069,7 +8069,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wordcraft-doc"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "base64 0.23.1",
  "craft-codepage",
@@ -8085,7 +8085,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-docbin"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "craft-doc-binary",
  "craft-wordmodel",
@@ -8096,7 +8096,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-docx"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "craft-docx",
  "craft-wordmodel",
@@ -8109,7 +8109,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-engine"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "chrono",
  "craft-codepage",
@@ -8146,7 +8146,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-fonts"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "brotli-decompressor 5.0.3",
  "harfrust 0.15.0",
@@ -8161,7 +8161,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-formats"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "chrono",
  "craft-flow",
@@ -8188,7 +8188,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-geom"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "craft-image-codecs",
  "craft-tiff",
@@ -8198,7 +8198,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-layout"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "craft-metafile",
  "craft-proof",
@@ -8240,7 +8240,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-pdf"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "chrono",
  "craft-metafile",
@@ -8258,7 +8258,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-render"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "craft-metafile",
  "image",
@@ -8272,7 +8272,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-ui-egui"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "chrono",
  "craft",
@@ -8303,7 +8303,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-zotero"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "log",
  "serde_json",

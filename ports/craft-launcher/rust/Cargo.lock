@@ -192,6 +192,7 @@ dependencies = [
  "js-sys",
  "log",
  "serde",
+ "serde_json",
  "skrifa 0.44.0",
  "sys-locale",
  "wasm-bindgen",
