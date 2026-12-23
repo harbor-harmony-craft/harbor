@@ -25,3 +25,4 @@ winit = { path = "../../../target/deps/winit-merged" }
 
 [patch.crates-io]
 winit = { path = "../../../target/deps/winit-merged" }
+wgpu = { git = "https://github.com/UCSLabs/wgpu", rev = "13897ba1a96323e7d77317a232e242d81d2ac67d" }
